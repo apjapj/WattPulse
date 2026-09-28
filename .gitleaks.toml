@@ -1,0 +1,10 @@
+title = "WattPulse gitleaks config"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Global allowlist for WattPulse"
+paths = [
+    '''tests?/.*''',
+]
