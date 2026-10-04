@@ -147,6 +147,22 @@ screensaver should keep working while a session runs.
 Sink credentials are listed per sink in [PLUGINS.md](PLUGINS.md) and in
 [wattpulse.conf.example](../wattpulse.conf.example).
 
+### What alerts, and what does not
+
+A verdict cause that changes sends a `threshold_breach` to every sink that
+subscribes to it, and a `recovered` when it clears. The causes that alert are
+`sag`, `adapter_undersized`, `ripple`, `charge_stalled`, `pd_flapping` and
+`mains_unstable`.
+
+`capacity` deliberately does not. A pack below the wear threshold is a purchase
+decision, not something to be woken up for, and alerting on it every session is
+how people learn to ignore alerts. The number is in the payload and on the
+dashboard; the floor and under-voltage rules alert separately, with the
+hysteresis they need, so they are not counted twice.
+
+`WATTPULSE_ALERT_COOLDOWN` applies per cause. A flapping connector does not
+suppress a stalled pack, because they are different faults with different fixes.
+
 ## Output
 
 | Key | Default | Notes |

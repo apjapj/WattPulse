@@ -47,7 +47,10 @@ ps_get() { # supply attribute -> PS_VAL (raw driver units)
 
 ps_has() {
     local file="$WATTPULSE_SYSFS_ROOT/$1/$2"
-    [[ -r $file ]] || [[ -n ${PS_UEVENT["$1|POWER_SUPPLY_$2"]+set} ]]
+    if [[ -r $file ]] || [[ -n ${PS_UEVENT["$1|POWER_SUPPLY_$2"]+set} ]]; then
+        return 0
+    fi
+    return 1
 }
 
 list_supplies() {

@@ -87,11 +87,15 @@ alert_allowed() { # alert_allowed <event> : honour WATTPULSE_ALERT_COOLDOWN_S
 emit_threshold() {
     local label=${1:-threshold}
     FLOOR_LABEL=$label
-    alert_allowed threshold_breach || return 0
+    # Keyed by label, not by event name. A flapping connector must not silence a
+    # stalled pack: they are different faults with different fixes, and one shared
+    # cooldown meant whichever came second inside the window was silently dropped.
+    alert_allowed "threshold_breach:$label" || return 0
     emit_payload threshold_breach
 }
 
 FLOOR_LABEL=""
 emit_recovered() {
+    FLOOR_LABEL=${1:-}
     emit_payload recovered
 }

@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# WattPulse test clock. A fake date and sleep backed by one counter file.
+#
+# The tool's timing dependent behaviour is exactly the behaviour worth testing:
+# a charge rate is a delta between two readings, a stall is N samples of no
+# movement, a throttle delta is a counter that moved. All of them need the clock
+# to advance, and all of them were tested by sleeping for real seconds, which is
+# slow and flaky on a loaded machine.
+#
+# So a test puts this directory first on PATH and sets WATTPULSE_TEST_CLOCK to a
+# counter file. `date` reports that counter and `sleep` advances it, so a session
+# that would take six seconds takes six iterations and completes instantly.
+#
+# Only `+%s` and the format strings are faked. Anything asking for a relative date
+# (`date -d "-90 days"`) is passed straight through to the real date, because that
+# is arithmetic on the calendar rather than on elapsed time, and a test that
+# depended on it would depend on the day it ran.
+#
+# The real date is reached by absolute path, or this script would call itself.
+
+set -uo pipefail
+
+REAL_DATE=""
+for candidate in /bin/date /usr/bin/date; do
+    if [[ -x $candidate ]]; then REAL_DATE=$candidate; break; fi
+done
+
+clock_file() { printf '%s' "${WATTPULSE_TEST_CLOCK:-}"; }
+clock_read() {
+    local f
+    f=$(clock_file)
+    if [[ -n $f && -r $f ]]; then
+        read -r v < "$f"
+        printf '%s' "${v:-0}"
+    else
+        printf '0'
+    fi
+}
+clock_write() {
+    local f
+    f=$(clock_file)
+    [[ -n $f ]] || return 0
+    printf '%s\n' "$1" > "$f"
+}
+
+case "${0##*/}" in
+    sleep)
+        # Seconds may be fractional (the process cleanup loop sleeps 0.1). A
+        # fractional sleep advances nothing, which is correct: it is a poll
+        # interval, not elapsed time.
+        arg=${1:-0}
+        case $arg in
+            ''|*[!0-9.]*) exit 0 ;;
+        esac
+        whole=${arg%%.*}
+        [[ -n $whole ]] || exit 0
+        clock_write $(( $(clock_read) + whole ))
+        exit 0
+        ;;
+    date)
+        if [[ -n ${WATTPULSE_TEST_CLOCK:-} && ${1:-} == +* ]]; then
+            now=$(clock_read)
+            fmt=$1
+            if [[ $fmt == "+%s" ]]; then
+                printf '%s\n' "$now"
+                exit 0
+            fi
+            exec "$REAL_DATE" -u -d "@$now" "$fmt"
+        fi
+        exec "$REAL_DATE" "$@"
+        ;;
+esac
+
+# Reached as something else, which should not happen inside a test.
+exec "$REAL_DATE" "$@" 2>/dev/null || exit 0

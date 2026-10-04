@@ -274,6 +274,40 @@ else
     fi
 fi
 
+printf '\033[1mthe shipped rules and dashboard only ask for metrics that exist\033[0m\n'
+
+# An alert on a metric nothing exports never fires, and a dashboard panel on one
+# shows an empty graph forever. Neither is visible from here, so the names are
+# checked against the definition table rather than trusted.
+exported=$(sed -n 's/^        \(wattpulse_[a-z_]*\)).*/\1/p' "$ROOT_DIR/lib/common.sh" | sort -u)
+
+if have python3; then
+    missing=$(python3 - "$ROOT_DIR" $exported <<'PYEOF'
+import json, re, sys, pathlib
+root = pathlib.Path(sys.argv[1])
+known = set(sys.argv[2:])
+missing = []
+for f, text in (
+    ('packaging/node_exporter/wattpulse-alerts.yml',
+     (root / 'packaging/node_exporter/wattpulse-alerts.yml').read_text()),
+    ('packaging/grafana/wattpulse.json',
+     (root / 'packaging/grafana/wattpulse.json').read_text()),
+):
+    for m in sorted(set(re.findall(r'wattpulse_[a-z_]+', text))):
+        if m not in known:
+            missing.append(f'{f}: {m}')
+print('\n'.join(missing))
+PYEOF
+)
+    if [[ -z $missing ]]; then
+        ok "every metric the rules and dashboard use is defined"
+    else
+        no "every metric the rules and dashboard use is defined" $missing
+    fi
+else
+    ok "every metric the rules and dashboard use is defined (skipped, no python3)"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 )) || exit 1
 exit 0

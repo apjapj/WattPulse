@@ -72,6 +72,15 @@ exposition_text() {
         if [[ -n $(wp_ctx_get cpufreq_cpu_max_freq_khz) ]]; then
             put wattpulse_clock_max_mhz "$(( $(wp_ctx_get cpufreq_cpu_max_freq_khz) / 1000 ))"
         fi
+        # Published as well as the driver ceiling, because "the clock is below where
+        # the hardware says it could be" is the question, and one number cannot
+        # answer it without the other.
+        if [[ -n $(wp_ctx_get cpufreq_cpu_ceiling_khz) ]]; then
+            put wattpulse_clock_hardware_mhz "$(( $(wp_ctx_get cpufreq_cpu_ceiling_khz) / 1000 ))"
+        fi
+        if [[ -n $(wp_ctx_get cpufreq_cpu_turbo_disabled) ]]; then
+            put wattpulse_turbo_disabled "$(wp_ctx_get cpufreq_cpu_turbo_disabled)"
+        fi
         if [[ -n $(wp_ctx_get cpufreq_cpu_package_w) ]]; then
             put wattpulse_package_power_w "$(wp_ctx_get cpufreq_cpu_package_w)"
         fi

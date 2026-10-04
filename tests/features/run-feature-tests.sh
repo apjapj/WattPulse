@@ -51,6 +51,31 @@ run() { # run <fixture> <args...>
 mkdir -p "$WORK/bin"
 export WATTPULSE_FAKE_BIN="$WORK/bin"
 
+# A controllable clock, for the tests that are about elapsed time.
+#
+# A charge rate is a delta between two readings, a stall is several samples of no
+# movement, and a throttle delta is a counter that moved. Each of those was
+# measured by sleeping for real seconds, which made the suite slow and made it
+# fail intermittently on a loaded machine: a sample that lands a moment late
+# changes a median, and a median is what the assertion is on.
+#
+# tests/fixtures/clock holds a date and a sleep that share one counter, so the
+# same session runs in milliseconds and produces exactly the same numbers every
+# time. The counter starts at the real time so anything formatting a date still
+# sees today's date.
+CLOCK_DIR="$TESTS_DIR/fixtures/clock"
+clock_on() {
+    export WATTPULSE_TEST_CLOCK="$WORK/clock.txt"
+    date +%s > "$WATTPULSE_TEST_CLOCK"
+    PATH="$CLOCK_DIR:$PATH"
+    export PATH
+}
+clock_off() {
+    PATH="${PATH#$CLOCK_DIR:}"
+    export PATH
+    unset WATTPULSE_TEST_CLOCK
+}
+
 printf '\033[1mverdict: a battery discharging on mains under load\033[0m\n'
 
 # The adapter case: the rail holds, capacity is perfect, but the machine draws
@@ -95,8 +120,14 @@ assert_eq "a floor breach on the first sample still counts" "$(json_get "$WORK/p
 
 printf '\n\033[1mhysteresis: a rail that dips once must not raise an alert\033[0m\n'
 
-# The sag fixture is rewritten mid run: one sample low, then healthy. With
-# hysteresis the state must not flip on the single low sample.
+# Two samples below the floor, then healthy again, and hysteresis needs three, so
+# the state must not flip.
+#
+# This used to be a background session with two real `sleep 2` calls deciding when
+# to rewrite the fixture, which is a test that passes on a fast machine and fails
+# on a loaded one: the session takes fewer samples in the first window than the
+# test assumed and the dip never lands where it was meant to. The fixture now
+# follows the test clock, so the samples land on the same two ticks every run.
 cp -r "$FIXTURES/sag" "$WORK/hyst"
 cat > "$WORK/hyst.conf" <<EOF
 WATTPULSE_INTERVAL=1
@@ -105,18 +136,43 @@ WATTPULSE_SAG_WARN_PCT=99
 WATTPULSE_HEALTH_WARN_PCT=10
 WATTPULSE_RIPPLE_WARN_PCT=90
 EOF
+cat > "$WORK/hystwriter.sh" <<'HYST'
+#!/usr/bin/env bash
+# Two healthy samples, two low ones, then healthy again, one step per tick of the
+# test clock so the sequence does not depend on how fast the machine is.
+target="$1"
+i=0
+last=""
+while [[ -e $target ]]; do
+    now=$(cat "$WATTPULSE_TEST_CLOCK" 2>/dev/null || printf 'none')
+    if [[ $now != "$last" ]]; then
+        last=$now
+        i=$(( i + 1 ))
+        if (( i >= 3 && i <= 4 )); then
+            printf '9000000\n' > "$target.new"
+        else
+            printf '12600000\n' > "$target.new"
+        fi
+        mv -f "$target.new" "$target"
+    else
+        /bin/sleep 0.01
+    fi
+done
+HYST
+chmod +x "$WORK/hystwriter.sh"
+clock_on
+"$WORK/hystwriter.sh" "$WORK/hyst/power_supply/BAT0/voltage_now" &
+hyst_pid=$!
 WATTPULSE_SYSFS_ROOT="$WORK/hyst/power_supply" \
 WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/hyst-events.log" \
 WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
-    "$WP" -t 8 --no-journal --config "$WORK/hyst.conf" > "$WORK/hyst.out" 2>&1 &
-hyst_pid=$!
-sleep 2
-printf '9000000\n' > "$WORK/hyst/power_supply/BAT0/voltage_now"
-sleep 2
-printf '12600000\n' > "$WORK/hyst/power_supply/BAT0/voltage_now"
-wait "$hyst_pid"
+    "$WP" -t 8 --no-journal --config "$WORK/hyst.conf" > "$WORK/hyst.out" 2>&1
+# The writer only stops when its target disappears, so it is stopped here rather
+# than waited on: it would otherwise sit in its poll loop forever.
+kill "$hyst_pid" 2>/dev/null
+wait "$hyst_pid" 2>/dev/null
+clock_off
 out=$(cat "$WORK/hyst.out")
-# two samples below the floor, and hysteresis needs three, so no breach
 assert_missing "a two sample dip does not breach" "$out" "DIAGNOSIS: BROWNOUT"
 assert_missing "no recovery event was emitted" "$out" "recovered"
 
@@ -234,14 +290,25 @@ cat > "$WORK/wobble.sh" <<'WOBBLE'
 #!/usr/bin/env bash
 # Rewrites voltage_now while the session runs, alternating either side of nominal.
 target="$1"
+# One step per tick of the test clock, so the samples the tool takes are the same
+# on every run. A real one second sleep per step makes the noise depend on how
+# fast the machine samples.
 i=0
+last=""
 while [[ -e $target ]]; do
-    i=$(( i + 1 ))
-    if (( i % 2 )); then printf '12900000\n' > "$target"; else printf '12300000\n' > "$target"; fi
-    sleep 1
+    now=$(cat "$WATTPULSE_TEST_CLOCK" 2>/dev/null || printf 'none')
+    if [[ $now != "$last" ]]; then
+        last=$now
+        i=$(( i + 1 ))
+        if (( i % 2 )); then printf '12900000\n' > "$target.new"; else printf '12300000\n' > "$target.new"; fi
+        mv -f "$target.new" "$target"
+    else
+        /bin/sleep 0.01
+    fi
 done
 WOBBLE
 chmod +x "$WORK/wobble.sh"
+clock_on
 "$WORK/wobble.sh" "$WORK/fixtures/noisy/power_supply/BAT0/voltage_now" &
 wobble_pid=$!
 WATTPULSE_SYSFS_ROOT="$WORK/fixtures/noisy/power_supply" \
@@ -317,20 +384,35 @@ assert_eq "throttle counters are published" "$(json_get "$WORK/thr.json" cpufreq
 # total nobody can act on.
 cat > "$WORK/throttle.sh" <<'THROTTLE'
 #!/usr/bin/env bash
+# Moves the package throttle counter once the tool has taken a sample or two, so
+# the delta the reader sees is the same on every run. Keyed off the test clock for
+# the reason given in fill.sh.
 target="$1"
 i=0
+last=""
 while [[ -e $target ]]; do
-    i=$(( i + 1 ))
-    (( i > 2 )) && printf '9\n' > "$target"
-    sleep 1
+    now=$(cat "$WATTPULSE_TEST_CLOCK" 2>/dev/null || printf 'none')
+    if [[ $now != "$last" ]]; then
+        last=$now
+        i=$(( i + 1 ))
+        (( i > 2 )) && printf '9\n' > "$target"
+    else
+        # An absolute path on purpose. A plain `sleep` here resolves to the fake
+        # one, which treats 0.01 as fractional, advances nothing and returns
+        # immediately, so the loop becomes a busy wait that starves the very tool
+        # it is supposed to be feeding.
+        /bin/sleep 0.01
+    fi
 done
 THROTTLE
 chmod +x "$WORK/throttle.sh"
+clock_on
 "$WORK/throttle.sh" "$WORK/tf/cpu/cpu0/thermal_throttle/package_throttle_count" &
 thr_pid=$!
 cpu_run -t 5 -i 1 --jsonl "$WORK/thr2.jsonl" >/dev/null 2>&1
 kill "$thr_pid" 2>/dev/null
 wait "$thr_pid" 2>/dev/null
+clock_off
 if grep -q '"cpufreq_cpu_package_throttled_now":1' "$WORK/thr2.jsonl"; then
     ok "a rising throttle counter is flagged"
 else
@@ -368,18 +450,38 @@ printf '61500000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_full"
 # reading, and real sysfs attributes are never observed half written.
 cat > "$WORK/fill.sh" <<'FILLER'
 #!/usr/bin/env bash
-target="$1"
+# One step per sample of the tool under test, keyed off the test clock.
+#
+# Sleeping for a second and hoping the tool sampled in between is not a test, it
+# is a hope: on a loaded machine the tool can take two samples per writer step or
+# none at all, and the charge rate the test asserts on moves with it. Watching the
+# clock the tool is sampling against ties the two together exactly, so the rate is
+# the same number on every run and on every machine.
+target=$1
 step=$2
 i=0
+last=""
 while [[ -e $target ]]; do
-    i=$(( i + 1 ))
-    printf '%d\n' "$(( 20000000 + i * step ))" > "$target.new"
-    mv -f "$target.new" "$target"
-    sleep 1
+    now=$(cat "$WATTPULSE_TEST_CLOCK" 2>/dev/null || printf 'none')
+    if [[ $now != "$last" ]]; then
+        last=$now
+        i=$(( i + 1 ))
+        # Written and moved into place: a reader that catches a truncated file sees
+        # an empty reading, and real sysfs attributes are never half written.
+        printf '%d\n' "$(( 20000000 + i * step ))" > "$target.new"
+        mv -f "$target.new" "$target"
+    else
+        # An absolute path on purpose. A plain `sleep` here resolves to the fake
+        # one, which treats 0.01 as fractional, advances nothing and returns
+        # immediately, so the loop becomes a busy wait that starves the very tool
+        # it is supposed to be feeding.
+        /bin/sleep 0.01
+    fi
 done
 FILLER
 chmod +x "$WORK/fill.sh"
 
+clock_on
 "$WORK/fill.sh" "$WORK/fixtures/charging/power_supply/BAT0/energy_now" 1500000 &
 fill_pid=$!
 WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
@@ -388,6 +490,7 @@ WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
     "$WP" -t 5 -i 1 --no-journal --jsonl "$WORK/charging.jsonl" >/dev/null 2>&1
 kill "$fill_pid" 2>/dev/null
 wait "$fill_pid" 2>/dev/null
+clock_off
 # The rate is judged over the session, not on the final sample: the writer stops
 # before the run ends, so the last sample legitimately reads zero.
 rate=$(awk -v f='"charge_rate_pct_hour":' '
@@ -420,9 +523,13 @@ printf '20000000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_now"
 mkdir -p "$WORK/fakebin"
 cat > "$WORK/fakebin/stress-ng" <<'FAKESTRESS'
 #!/usr/bin/env bash
-exec sleep 300
+# An absolute path, deliberately. Under the fake clock a plain `sleep 300` would
+# jump the test clock forward three hundred seconds on the first sample and end
+# the session before it began, which is exactly what it did.
+exec /bin/sleep 300
 FAKESTRESS
 chmod +x "$WORK/fakebin/stress-ng"
+clock_on
 PATH="$WORK/fakebin:$PATH" \
 WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
 WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_CHARGE_STALL_SAMPLES=2 \
@@ -430,10 +537,59 @@ WATTPULSE_RIPPLE_WARN_PCT=90 WATTPULSE_HEALTH_WARN_PCT=10 \
 WATTPULSE_SAG_WARN_PCT=99 WATTPULSE_EVENT_LOG="$WORK/e.log" \
 WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
     "$WP" -s --stress-secs 20 -t 6 -i 1 --no-journal --jsonl "$WORK/stalled.jsonl" >/dev/null 2>&1
+clock_off
 printf '%s' "$(tail -1 "$WORK/stalled.jsonl")" > "$WORK/stalled.json"
 assert_eq "a pack on mains that will not charge is a stall" "$(json_get "$WORK/stalled.json" charge_stalled)" "true"
 assert_eq "the rate of a stalled pack reads zero" "$(json_get "$WORK/stalled.json" charge_rate_pct_hour)" "0.00"
 assert_eq "the cause is named" "$(json_get "$WORK/stalled.json" verdict_cause)" "charge_stalled"
+
+printf '\n\033[1malerts: a verdict that changes sends something\033[0m\n'
+
+# A cause that only ever moves the verdict and the exit code is a finding nobody
+# outside a dashboard hears about. The sink here records what it was handed.
+mkdir -p "$WORK/recorder"
+cat > "$WORK/recorder/listener" <<'LISTENER'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --describe) printf 'threshold_breach recovered\n'; exit 0 ;;
+    --check) exit 0 ;;
+esac
+printf '%s cause=%s\n' "$1" \
+    "$(grep -o '"verdict_cause":"[^"]*"' "${2:-/dev/null}" | head -1)" \
+    >> "$WATTPULSE_FAKE_SINK_LOG"
+LISTENER
+chmod +x "$WORK/recorder/listener"
+
+# The fixture's worn capacity would otherwise outrank the stall. That ordering is
+# working as intended and is not what this test is about, so capacity is masked out
+# and the stall is left as the most severe thing wrong.
+rm -f "$WORK/alert.log"
+clock_on
+PATH="$WORK/fakebin:$PATH" \
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_CHARGE_STALL_SAMPLES=2 \
+WATTPULSE_READER_ORDER=sysfs WATTPULSE_FAKE_SINK_LOG="$WORK/alert.log" \
+WATTPULSE_HEALTH_WARN_PCT=10 WATTPULSE_SAG_WARN_PCT=99 WATTPULSE_RIPPLE_WARN_PCT=90 \
+WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -s --stress-secs 20 -t 6 -i 1 --no-journal \
+        --plugins listener --plugin-dir "$WORK/recorder" >/dev/null 2>&1
+clock_off
+sent=$(cat "$WORK/alert.log" 2>/dev/null)
+assert_contains "a stalled pack raises an alert" "$sent" "threshold_breach"
+assert_contains "the alert names the cause" "$sent" "charge_stalled"
+
+# Capacity is chronic rather than urgent, so it must not page. A pack at 70% of
+# design is a purchase decision, and alerting on it every session is how people
+# learn to ignore alerts.
+rm -f "$WORK/alert2.log"
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+WATTPULSE_FAKE_SINK_LOG="$WORK/alert2.log" NO_COLOR=1 \
+    "$WP" --once --no-journal --plugins listener --plugin-dir "$WORK/recorder" >/dev/null 2>&1
+if [[ -s $WORK/alert2.log ]]; then
+    no "a worn pack is reported, not paged" "$(cat "$WORK/alert2.log")"
+else
+    ok "a worn pack is reported, not paged"
+fi
 
 printf '\n\033[1mwear: what the lost capacity costs\033[0m\n'
 

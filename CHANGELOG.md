@@ -4,6 +4,62 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.5.0
+
+The 4.3 features were measured but not acted on. This makes them alert, and
+fixes three ways the tests could pass on one machine and fail on another.
+
+### Added
+
+- **Verdict causes now alert.** Until now only under-voltage and a floor breach
+  emitted a `threshold_breach`. Every other cause moved the verdict and the exit
+  code and then said nothing: a rail sagging under load, a charger that cannot
+  keep up, a worn pack that will not take a charge, a dock that keeps
+  renegotiating, a UPS on battery, rail noise. All of those now alert once on the
+  way up and send `recovered` on the way down.
+- **Per cause alert cooldown.** The cooldown was keyed on the event name, so one
+  fault inside the window silently suppressed a different one. A flapping
+  connector no longer stops a stalled pack from being reported.
+- **Four alert rules**: `WattPulseChargeStalled`, `WattPulseThrottledUnderLoad`,
+  `WattPulseClockHeldDown` and `WattPulseTurboDisabled`.
+- **Two metrics the new rules need**: `wattpulse_clock_hardware_mhz`, so a clock
+  that is merely *at* its ceiling is not mistaken for one held down, and
+  `wattpulse_turbo_disabled`, so a deliberate cap is not reported as a fault.
+- **Eight Grafana panels** for the 4.3 metrics: charge rate, time to full, charge
+  stalled, clock ceiling against the hardware, package power, throttle events,
+  capacity lost, and the turbo switch.
+- **A test clock.** `tests/fixtures/clock` holds a `date` and a `sleep` sharing one
+  counter, so the tests that are about elapsed time no longer sleep for real
+  seconds. A charge rate is a delta between two readings, a stall is N samples of
+  no movement, and a throttle delta is a counter that moved; all three produced
+  the same answer on a fast machine and a different one on a loaded one.
+- CI does a staged `make install` and runs the installed binary, and checks every
+  module the entry point asks for was installed.
+
+### Changed
+
+- Worn capacity is deliberately not alerted on. It is a purchase decision rather
+  than an urgent fault, and paging on it every session is how people learn to
+  ignore alerts. `wattpulse_capacity_lost_wh` is on the dashboard instead.
+
+### Fixed
+
+- `make install` failed under `DESTDIR` because the systemd unit directory was
+  never created, so a packaged install stopped halfway with an error that looked
+  like a permissions problem.
+- A function whose last statement is an `&&` or `||` chain returned the status of
+  that test rather than a value of its own. It cost an afternoon once already: a
+  chain added to `exposition_text` returned 1 and took the whole sample down with
+  it. Four functions did this and are now explicit.
+- Two new checks in the core suite, both of which catch a mistake that otherwise
+  passes silently: no function may end on a bare conditional, and no comment may
+  sit inside a line continuation. A comment after a trailing backslash is not a
+  comment, it comments out the rest of the command, which is invisible when the
+  output is redirected.
+- A check that every metric named by the shipped alert rules and the dashboard is
+  actually exported. An alert on a metric nothing publishes never fires, and a
+  panel on one shows an empty graph forever.
+
 ## 4.4.0
 
 The library is arranged by concern. No behaviour changes: the same tests, the

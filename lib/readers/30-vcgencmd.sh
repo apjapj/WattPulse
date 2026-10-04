@@ -27,7 +27,10 @@
 VCCONCMD_BIN="${VCCONCMD_BIN:-vcgencmd}"
 
 reader_vcgencmd_detect() {
-    have "$VCCONCMD_BIN" || [[ -x /usr/bin/vcgencmd ]] || [[ -x /opt/vc/bin/vcgencmd ]]
+    if have "$VCCONCMD_BIN" || [[ -x /usr/bin/vcgencmd ]] || [[ -x /opt/vc/bin/vcgencmd ]]; then
+        return 0
+    fi
+    return 1
 }
 
 vcgencmd_run() {
@@ -84,5 +87,8 @@ reader_vcgencmd_read() {
 vcgencmd_needs_root() {
     local raw
     raw=$(vcgencmd_run get_throttled) || return 0
-    [[ $raw == *"Error"* || $raw == *"error"* ]]
+    if [[ $raw == *"Error"* || $raw == *"error"* ]]; then
+        return 0
+    fi
+    return 1
 }

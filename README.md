@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.4.0**
+Current version: **v4.5.0**
 
 ## Historical origins
 
@@ -510,6 +510,17 @@ make check         # lint then test
 Tests run against the fixture trees in `tests/fixtures` by pointing `WATTPULSE_SYSFS_ROOT` at them, so a
 MacBook fixture, a Pi fixture, a mains only desktop and a sag scenario all run on any machine. The suite
 also checks that the version in the script header, `CHANGELOG.md` and this README always agree.
+
+Tests that are about elapsed time use `tests/fixtures/clock`, a `date` and a `sleep` sharing one counter,
+rather than sleeping for real seconds. A charge rate is a delta between two readings and a stall is
+several samples of no movement, so both used to give a different answer on a loaded machine than on an
+idle one. Fixture writers key off the same counter, so a sample lands on the same tick every run.
+
+Two structural checks exist because they catch mistakes that otherwise pass silently: no function may
+end on a bare `&&` or `||` chain, because its return value then depends on which branch was taken, and
+no comment may sit inside a line continuation, because a comment after a trailing backslash comments out
+the rest of the command. The Prometheus suite checks that every metric named by the shipped alert rules
+and the dashboard is actually exported.
 
 ## License
 

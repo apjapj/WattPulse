@@ -142,6 +142,25 @@ jobs:
           '
           python3 -m pip install --quiet --disable-pip-version-check pyyaml
 
+      - name: Staged install, then run the installed tool
+        # The tool finds its library by walking up from its own path, so a change
+        # to the lib/ layout that works in a checkout can still leave an installed
+        # copy unable to start. Testing the installed binary is the only way to
+        # catch that, and it is also what catches a DESTDIR install that half
+        # works because a directory was never created.
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/wpstage
+          make install DESTDIR=/tmp/wpstage PREFIX=/usr/local
+          test -x /tmp/wpstage/usr/local/bin/wattpulse
+          # Every module the entry point asks for has to be installed, not just
+          # the ones a checkout happens to have.
+          for f in $(grep -A30 '^for _wp_module' wattpulse.sh | grep -o 'lib/[a-z_]*/[a-z_-]*\.sh\|lib/common\.sh'); do
+            test -r "/tmp/wpstage/usr/local/share/wattpulse/$f" || { echo "not installed: $f"; exit 1; }
+          done
+          /tmp/wpstage/usr/local/bin/wattpulse --selftest > /dev/null
+          echo "installed tool runs"
+
       - name: Doctor on a machine with no battery
         # A runner has no power supply at all. This is the case that used to print a minimum voltage
         # of 999V, so it must stay a clean, explained exit code 3.

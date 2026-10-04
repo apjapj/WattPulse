@@ -12,7 +12,10 @@
 # Argument parsing.
 # ---------------------------------------------------------------------------
 need_value() {
-    [[ -n ${2:-} ]] || usage_error "$1 requires a value"
+    if [[ -z ${2:-} ]]; then
+        usage_error "$1 requires a value"
+    fi
+    return 0
 }
 
 is_uint() { [[ $1 =~ ^[0-9]+$ ]]; }

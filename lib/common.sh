@@ -68,6 +68,10 @@ wp_summary_line() {
         "${host:-unknown}" "${voltage:-n/a}" "${state:-unknown}" "${sag:-0}" \
         "${verdict:-UNKNOWN}" "${verdict_exit:-3}"
     [[ $health == null || -z $health ]] || printf ', capacity %s%% of design' "$health"
+    # Explicit, because ending a function on a conditional makes the function's exit
+    # status depend on the branch taken. A sink that checks the return of a summary
+    # line, or a caller under errexit, then behaves differently depending on the data.
+    return 0
 }
 
 wp_tags_from_verdict() {
@@ -193,6 +197,8 @@ wp_metric_help() {
         wattpulse_capacity_lost_wh) printf 'Watt hours of capacity lost against design capacity.' ;;
         wattpulse_package_power_w)  printf 'Processor package power from RAPL, where the kernel exposes it.' ;;
         wattpulse_clock_max_mhz)    printf 'Clock ceiling the scaling driver is currently allowing, in megahertz.' ;;
+        wattpulse_clock_hardware_mhz) printf 'Clock ceiling the hardware reports, in megahertz. Above wattpulse_clock_max_mhz means the driver is holding the clock down.' ;;
+        wattpulse_turbo_disabled)  printf 'Whether the firmware has turbo switched off, which makes a capped clock deliberate rather than a fault.' ;;
         wattpulse_throttle_count)   printf 'Processor package throttle events since boot, as the kernel counts them.' ;;
         wattpulse_throttled_now)    printf 'Whether the throttle counter moved during the last interval.' ;;
         wattpulse_charge_stalled)   printf 'Whether the pack is on mains, under load, and not filling.' ;;
@@ -206,7 +212,7 @@ wp_metric_type() {
         wattpulse_events_total) printf 'counter' ;;
         wattpulse_info|wattpulse_up|wattpulse_verdict) printf 'gauge' ;;
         wattpulse_*_v|wattpulse_*_pct|wattpulse_*_mv|wattpulse_*_w|\
-        wattpulse_*_mhz|wattpulse_*_wh|wattpulse_*_hour|\
+        wattpulse_*_mhz|wattpulse_*_wh|wattpulse_*_hour|wattpulse_turbo_disabled|\
         wattpulse_minutes_to_full|wattpulse_charge_stalled|\
         wattpulse_cycles|wattpulse_load_avg|wattpulse_samples_loaded|\
         wattpulse_throttle_count|wattpulse_throttled_now|\
@@ -321,11 +327,19 @@ wp_exposition() {
         put wattpulse_minutes_to_full minutes_to_full
         put wattpulse_capacity_lost_wh capacity_lost_wh
         put wattpulse_package_power_w cpufreq_cpu_package_w
-        value=$(wp_field "$payload" cpufreq_cpu_max_freq_khz)
         # The kernel publishes kilohertz and a dashboard shows megahertz, so the
         # conversion happens here rather than in every consumer.
+        value=$(wp_field "$payload" cpufreq_cpu_max_freq_khz)
         if [[ $value =~ ^[0-9]+$ ]]; then
             WPV[wattpulse_clock_max_mhz]=$(( value / 1000 ))
+        fi
+        value=$(wp_field "$payload" cpufreq_cpu_ceiling_khz)
+        if [[ $value =~ ^[0-9]+$ ]]; then
+            WPV[wattpulse_clock_hardware_mhz]=$(( value / 1000 ))
+        fi
+        value=$(wp_field "$payload" cpufreq_cpu_turbo_disabled)
+        if [[ $value =~ ^[0-9]+$ ]]; then
+            WPV[wattpulse_turbo_disabled]=$value
         fi
         value=$(wp_field "$payload" cpufreq_cpu_package_throttle_count)
         [[ $value =~ ^[0-9]+$ ]] && WPV[wattpulse_throttle_count]=$value

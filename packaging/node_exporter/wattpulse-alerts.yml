@@ -96,6 +96,71 @@ groups:
             Power state changes logged while the voltage held steady. Look at the
             port and the cable, not at the adapter.
 
+      # --- The pack, not the rail -------------------------------------------
+      - alert: WattPulseChargeStalled
+        # On mains, reporting charging, and the charge state is not moving. The rate
+        # is published as a measured zero rather than as a missing value precisely
+        # so this can be written as a plain comparison.
+        expr: wattpulse_charge_stalled == 1
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Battery is charging but not filling on {{ $labels.instance }}"
+          description: >-
+            The machine is on mains and under load, the pack reports charging, and
+            its charge state has not moved. Check the charger first, then the pack
+            and its contacts. Compare the rate with and without a dock before
+            blaming either.
+
+      # --- Clocks and throttling ---------------------------------------------
+      - alert: WattPulseThrottledUnderLoad
+        # The counter moved during the interval. This is the kernel admitting it,
+        # and it is what makes a sag figure honest: a test that was throttled part
+        # way through was not applying the load it claimed.
+        expr: wattpulse_throttled_now == 1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Processor throttling during the sample on {{ $labels.instance }}"
+          description: >-
+            The throttle counter moved while WattPulse was sampling. A sag reading
+            taken now understates what the rail does at full clock speed, so treat
+            the load validity figures with suspicion until this clears.
+
+      - alert: WattPulseClockHeldDown
+        # The scaling driver is holding the clock below the ceiling the hardware
+        # reports, and nothing asked it to. A deliberate cap sets no_turbo and
+        # reports as WattPulseTurboDisabled instead, so this is a cap nobody
+        # asked for, which is what a thermal or platform limit looks like.
+        expr: wattpulse_clock_max_mhz > 0 and wattpulse_clock_max_mhz < wattpulse_clock_hardware_mhz
+        for: 30m
+        labels:
+          severity: info
+        annotations:
+          summary: "Clock held to {{ $value | printf \"%.0f\" }} MHz on {{ $labels.instance }}"
+          description: >-
+            The scaling driver is not letting the processor reach the ceiling the
+            hardware reports, and no throttle counter moved. Usually a thermal or
+            platform limit rather than a fault, but it does mean a sag figure taken
+            now was measured at a lower clock speed.
+
+      - alert: WattPulseTurboDisabled
+        # Not a fault. Recorded because it changes what a capped clock means, and
+        # a dashboard that cannot tell the two apart sends people to swap adapters
+        # that were never the problem.
+        expr: wattpulse_turbo_disabled == 1
+        for: 6h
+        labels:
+          severity: info
+        annotations:
+          summary: "Turbo is off on {{ $labels.instance }}"
+          description: >-
+            The firmware has no_turbo set, so a clock below the hardware ceiling is
+            deliberate. Nothing to fix; it is recorded so a capped clock elsewhere
+            is read correctly.
+
       # --- Honesty about the measurement -------------------------------------
       - alert: WattPulseLoadNotSustained
         expr: wattpulse_samples_loaded > 3 and wattpulse_sag_loaded_pct < 5 and wattpulse_power_w > 0

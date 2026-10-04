@@ -550,6 +550,100 @@ test_case "sources: every script parses" && {
     assert_eq "every shell script parses" "$bad" ""
 }
 
+test_case "sources: no function ends on a bare conditional" && {
+    # A function whose last statement is an && or || chain returns the status of
+    # that test instead of a value of its own. Nothing is broken today, because
+    # every caller either ignores the status or runs where errexit cannot see it.
+    # It went wrong once already: a chain added to exposition_text returned 1 and
+    # the sample died with it, because the tool runs with errexit in places.
+    #
+    # So the pattern is banned rather than fixed case by case. A function that
+    # wants to return a test says `return 0` or `return 1`, which says what it
+    # means and cannot be broken by the next line somebody appends.
+    #
+    # The awk program is a heredoc because quoting it inline was how it ended up
+    # being a syntax error that printed nothing, and a check that prints nothing
+    # passes. Its own exit status is asserted for the same reason.
+    bad=""
+    awkrc=0
+    file=""
+    for file in wattpulse.sh lib/common.sh lib/*/*.sh; do
+        [[ -r $file ]] || continue
+        offenders=$(awk -v FILENAME="$file" '
+            function flush(   last) {
+                if (fname == "" || n == 0) { fname = ""; n = 0; delete st; return }
+                last = st[n]
+                if (last ~ /(&&|\|\|)/) {
+                    if (last !~ /(\|\| true|\|\| return 0)$/) {
+                        if (!saw_return && last !~ /^return /) {
+                            printf "%s:%d %s() ends on [%s]\n", FILENAME, startline, fname, last
+                        }
+                    }
+                }
+                fname = ""; n = 0; saw_return = 0; delete st
+            }
+            FNR == 1 { flush() }
+            {
+                line = $0
+                sub(/^[ \t]+/, "", line)
+                if (line ~ /^#/ || line == "") next
+                if (fname == "" && line ~ /^[a-z_][a-zA-Z0-9_]*\(\)[ \t]*\{[ \t]*$/) {
+                    fname = line
+                    sub(/\(\).*/, "", fname)
+                    startline = FNR
+                    n = 0
+                    saw_return = 0
+                    delete st
+                    opens = gsub(/\{/, "{")
+                    closes = gsub(/\}/, "}")
+                    depth = opens - closes
+                    next
+                }
+                if (fname == "") next
+                opens = gsub(/\{/, "{")
+                closes = gsub(/\}/, "}")
+                depth += opens - closes
+                if (depth <= 0) { flush(); next }
+                if (line ~ /^return\b/) saw_return = 1
+                st[++n] = line
+            }
+            END { flush() }
+        ' "$file")
+        [[ $? -ne 0 ]] && awkrc=1
+        [[ -n $offenders ]] && bad+="$offenders"
+    done
+    assert_eq "the guard program itself runs" "$awkrc" "0"
+    assert_eq "no function returns a test result by accident" "$bad" ""
+}
+
+test_case "sources: no comment inside a line continuation" && {
+    # A backslash at the end of a line continues the command, so a comment on the
+    # next line is not a comment: it comments out the whole rest of the command.
+    # That is silent when the command's output is redirected, which is exactly
+    # how it is written in a test. It cost an afternoon once already, where a
+    # whole invocation quietly became a no-op.
+    bad=""
+    file=""
+    for file in wattpulse.sh lib/common.sh lib/*/*.sh plugins/*.sh \
+                tests/run-tests.sh tests/readers/*.sh tests/features/*.sh \
+                tests/prometheus/*.sh; do
+        [[ -r $file ]] || continue
+        offenders=$(awk '
+            { lines[NR] = $0 }
+            END {
+                for (n = 1; n <= NR; n++) {
+                    prev = lines[n - 1]
+                    if (prev ~ /\\$/ && lines[n] ~ /^[ 	]*#/) {
+                        printf "%s:%d a comment continues from line %d\n", FILENAME, n, n - 1
+                    }
+                }
+            }
+        ' "$file" 2>/dev/null)
+        [[ -n $offenders ]] && bad+="$offenders"
+    done
+    assert_eq "no comment sits inside a continued command" "$bad" ""
+}
+
 test_case "docs: version is consistent" && {
     version=$(sed -n 's/^readonly WATTPULSE_VERSION="\(.*\)"$/\1/p' "$WP" | head -1)
     header_version=$(sed -n 's/^# VERSION: \(.*\)$/\1/p' "$WP" | head -1)

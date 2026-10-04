@@ -609,5 +609,45 @@ compute_verdict() {
         VERDICT_EXIT=$EXIT_OK
         VERDICT_REASON="voltage held within ${sag_total}% across $SAMPLE_COUNT samples"
     fi
+    watch_verdict_cause
     return 0
 }
+
+# ---------------------------------------------------------------------------
+# Alerting on a verdict cause.
+#
+# A verdict that changes and then sends nothing is a verdict nobody acts on. The
+# floor and under-voltage rules have always emitted their own threshold_breach,
+# but every other cause only ever moved the verdict and the exit code: a rail
+# sagging under load, a charger that cannot keep up, a worn pack that will not
+# take a charge, a dock that keeps renegotiating. Those were visible in a
+# dashboard and silent everywhere else.
+#
+# So the causes are watched here, once, and each one alerts on the way up and
+# recovers on the way down. Two are deliberately absent. Capacity is chronic
+# rather than urgent: a pack at 70% of design is a purchase decision, not a page,
+# and alerting on it every session trains people to ignore the alerts. The floor
+# and under-voltage causes are excluded because check_floor already emits those
+# with the hysteresis it needs, and a second path would double them.
+# ---------------------------------------------------------------------------
+ALERTED_CAUSE=""
+
+cause_alerts() { # cause_alerts <cause> : does this cause page somebody
+    case "$1" in
+        sag|adapter_undersized|ripple|charge_stalled|pd_flapping|mains_unstable) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+watch_verdict_cause() {
+    local cause=$VERDICT_CAUSE
+    cause_alerts "$cause" || { [[ -n $ALERTED_CAUSE ]] && { emit_recovered "$ALERTED_CAUSE"; ALERTED_CAUSE=""; }; return 0; }
+    # Already alerting for this one. Returning here rather than re-emitting is what
+    # the cooldown is for; this check just avoids rebuilding the payload for it.
+    [[ $ALERTED_CAUSE == "$cause" ]] && return 0
+    [[ -n $ALERTED_CAUSE ]] && emit_recovered "$ALERTED_CAUSE"
+    ALERTED_CAUSE=$cause
+    emit_threshold "$cause"
+    return 0
+}
+

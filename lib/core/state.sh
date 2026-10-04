@@ -152,6 +152,8 @@ AC_PRESENT=0
 ON_BATTERY=""
 WATTPULSE_HWMON_ROOT="${WATTPULSE_HWMON_ROOT:-/sys/class/hwmon}"
 FLOOR_LABEL=""
+# The verdict cause currently alerting, so recovery fires once and not per sample.
+ALERTED_CAUSE=""
 EVENT_TOTAL=0
 SAMPLE_COUNT=0
 SAMPLE_COUNT_IDLE=0

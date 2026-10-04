@@ -73,7 +73,7 @@ metrics:
 	 sleep 12; kill $$ 2>/dev/null; head -4 /tmp/wattpulse-textfile/wattpulse.prom
 
 install:
-	install -d $(BINDIR) $(LIBDIR) $(DOCDIR) $(MANDIR) $(SYSCONFDIR)
+	install -d $(BINDIR) $(LIBDIR) $(DOCDIR) $(MANDIR) $(SYSCONFDIR) $(UNITDIR)
 	install -m 0755 wattpulse.sh $(BINDIR)/wattpulse
 	install -d $(LIBDIR)/lib/readers $(LIBDIR)/plugins
 	@for d in $(LIB_DIRS); do install -d $(LIBDIR)/lib/$$d; done
