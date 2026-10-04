@@ -119,6 +119,26 @@ render_dashboard() {
         fi
         row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle $(sag_idle_pct)%   under load $(sag_loaded_pct)%")"
         row "$(kv_line "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")   ripple $(ripple_stddev_mv)mV$LOAD_NOTE")"
+        local charge_note=""
+        # The rate is only worth printing once there are two readings to compare.
+        # "null%/h" on the first frame of a session is noise, not information.
+        if (( ${MINUTES_TO_FULL:-0} > 0 )) && $CHARGE_RATE_SET; then
+            charge_note="   $(time_left_human "$MINUTES_TO_FULL") to full at $(charge_rate_pct_hour)%/h"
+        elif (( ${MINUTES_TO_FULL:-0} > 0 )); then
+            charge_note="   $(time_left_human "$MINUTES_TO_FULL") to full"
+        fi
+        $CHARGE_STALLED && charge_note="   CHARGING BUT NOT MOVING"
+        [[ -n $charge_note ]] && row "$(kv_line "CHARGE:" "$(pformat "$LAST_PERC")$charge_note")"
+        if (( ${CAPACITY_LOST_MWH:-0} > 0 )); then
+            local lost_note
+            lost_note="$(capacity_lost_wh) Wh of design lost"
+            [[ -n $CAPACITY_COST ]] && lost_note+="   about $CAPACITY_COST to replace"
+            row "$(kv_line "LOST:" "$lost_note")"
+        fi
+        local throttle; throttle=$(throttle_reason)
+        [[ $throttle != none ]] && row "$(kv_line "CPU:" "$throttle$( [[ -n $(wp_ctx_get cpufreq_cpu_governor) ]] && printf ' under %s' "$(wp_ctx_get cpufreq_cpu_governor)" )")"
+        local pd; pd=$(wp_ctx_get sysfs_pd_voltage_changes)
+        [[ -n $pd ]] && [[ $pd -gt 0 ]] && row "$(kv_line "USB-C PD:" "$(wp_ctx_get sysfs_pd_voltage_v)V   $pd renegotiation(s)")"
         if [[ -n $ADAPTER_RATED_W ]]; then
             local draw="unknown"
             [[ -n ${PS_POWER_MW:-} ]] && draw=$(jdec "$PS_POWER_MW" 1000 1)
@@ -467,4 +487,17 @@ wp_ctx_colourise() {
             ;;
     esac
     printf '%s' "$text"
+}
+
+# time_left_human <minutes> : the form a person would say out loud.
+time_left_human() {
+    local m=${1:-0}
+    (( m <= 0 )) && { printf '0m'; return; }
+    if (( m < 90 )); then
+        printf '%dm' "$m"
+    elif (( m < 1440 )); then
+        printf '%dh%02dm' "$(( m / 60 ))" "$(( m % 60 ))"
+    else
+        printf '%dd%02dh' "$(( m / 1440 ))" "$(( (m % 1440) / 60 ))"
+    fi
 }

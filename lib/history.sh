@@ -16,7 +16,28 @@
 # Written only when --history is asked for, never as a side effect of monitoring,
 # because writing into a user's home directory unasked is not a diagnostic's job.
 # ---------------------------------------------------------------------------
-HISTORY_HEADER="date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach"
+# tag is last so a file written before it existed still parses: the reader counts
+# the header columns rather than assuming a position.
+HISTORY_HEADER="date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach,tag"
+
+# A tag goes into a CSV, so anything that could break the row is replaced. A comma
+# here would shift every later field into the wrong column, which is the same
+# failure mode this tool exists to catch in hardware.
+#
+# Everything outside a conservative allow list becomes one underscore, so the
+# result is predictable: a tag typed on a phone keyboard comes out the same on a
+# desktop, and no input can invent a column or a quote.
+history_sanitise_tag() {
+    local t=$1 out="" i ch
+    for (( i = 0; i < ${#t}; i++ )); do
+        ch=${t:i:1}
+        case $ch in
+            [A-Za-z0-9._+-]) out+=$ch ;;
+            *) out+="_" ;;
+        esac
+    done
+    printf '%s' "${out:0:32}"
+}
 
 history_append() {
     [[ -n $HISTORY_FILE ]] || return 0
@@ -27,13 +48,15 @@ history_append() {
         mkdir -p "$dir" 2>/dev/null || { warn "cannot create $dir, history disabled"; HISTORY_FILE=""; return 1; }
     fi
 
-    # One row a day: a machine that runs hourly for a month should not produce
-    # 720 rows that all say the same thing.
-    local today host
+    # One row per day per tag. A machine that runs hourly for a month should not
+    # produce 720 rows that all say the same thing, and the tag is part of the key
+    # precisely so that a dock and undock comparison can be made on the same day.
+    local today host tag
     today=$(date +%F)
     host=$(hostname_s)
+    tag=$(history_sanitise_tag "$HISTORY_TAG")
     if [[ -r $HISTORY_FILE ]]; then
-        if [[ $(cut -d, -f1,2 < "$HISTORY_FILE" | grep -c "^$today,$host\$") -gt 0 ]]; then
+        if [[ $(cut -d, -f1,2,14 < "$HISTORY_FILE" | grep -c "^$today,$host,$tag\$") -gt 0 ]]; then
             return 0
         fi
     else
@@ -41,7 +64,7 @@ history_append() {
             || { warn "cannot write $HISTORY_FILE, history disabled"; HISTORY_FILE=""; return 1; }
     fi
 
-    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "$today" "$host" "${PS_SUPPLY_NAME:-unknown}" \
         "$(jdec "$LAST_VOLT_UV" 1000000 3)" \
         "$(sag_loaded_pct)" \
@@ -51,7 +74,7 @@ history_append() {
         "$( [[ -n ${ADAPTER_RATED_W:-} ]] && printf '%s' "${ADAPTER_RATED_W}" || printf 'null')" \
         "$VERDICT" "${VERDICT_CAUSE:-none}" \
         "$( $HAVE_PCT && printf '%s' "$LAST_PERC" || printf 'null')" \
-        "$FLOOR_BREACH" >> "$HISTORY_FILE" 2>/dev/null \
+        "$FLOOR_BREACH" "$tag" >> "$HISTORY_FILE" 2>/dev/null \
         || warn "cannot append to $HISTORY_FILE"
     return 0
 }
@@ -134,15 +157,22 @@ report() {
     local host; host=$(hostname_s)
     local cutoff; cutoff=$(date -d "-$days days" +%F 2>/dev/null || date +%F)
 
-    local -a volts=() healths=() sags=() dates=()
-    local line
+    # A file written before the tag column has one field fewer, and hard coding
+    # the position would shift every column after it.
+    local tag_col=14 header
+    header=$(head -1 "$file")
+    [[ $header == *,tag ]] || tag_col=13
+
+    local -a volts=() healths=() sags=() dates=() tags=()
+    local line tag=""
     # Field order must match HISTORY_HEADER exactly, supply included.
-    while IFS=, read -r d h sup v sag hp cy pw ad vd cause ch fb; do
+    while IFS=, read -r d h sup v sag hp cy pw ad vd cause ch fb tag; do
         [[ $d == date || -z ${d:-} ]] && continue
         [[ $h != "$host" ]] && continue
         [[ -n $cutoff && $d < $cutoff ]] && continue
         dates+=("$d"); volts+=("$v")
         sags+=("$sag"); healths+=("$hp")
+        if (( tag_col == 14 )); then tags+=("$tag"); else tags+=(""); fi
     done < "$file"
 
     printf '%s\n' "$HISTORY_HEADER"
@@ -280,10 +310,30 @@ explain() {
             "$( $LOAD_SUSTAINED && printf 'sustained' || printf 'NOT SUSTAINED, so the sag figure is optimistic' )"
     fi
     printf '    rail noise    %s mV\n' "$(ripple_stddev_mv)"
+    local lost; lost=$(capacity_lost_wh)
+    if [[ $lost != null ]]; then
+        printf '    wear lost     %s Wh of design%s\n' "$lost" \
+            "$( [[ -n $CAPACITY_COST ]] && printf ', about %s to replace' "$CAPACITY_COST")"
+    fi
+    local rate; rate=$(charge_rate_pct_hour)
+    [[ $rate != null ]] && printf '    charge rate   %s%%/h\n' "$rate"
+    (( ${MINUTES_TO_FULL:-0} > 0 )) && printf '    time to full  %s\n' "$(time_left_human "$MINUTES_TO_FULL")"
+    $CHARGE_STALLED && printf '    charging      on mains but the charge state is not moving\n'
     [[ -n $adapter ]] && printf '    adapter       rated %s W, drawing %s W\n' \
         "$adapter" "$( [[ -n ${PS_POWER_MW:-} ]] && jdec "$PS_POWER_MW" 1000 0 || printf 'unknown')"
     local reason; reason=$(wp_ctx_get vcgencmd_throttle_reason_now)
     [[ -n $reason ]] && printf '    throttle      %s\n' "$reason"
+    # Clocks, because a sag figure measured while the driver was holding the clock
+    # down is not the sag figure the rail would give with the machine at full speed.
+    local clock; clock=$(throttle_reason)
+    if [[ $clock != none ]]; then
+        local ceiling=""
+        [[ -n $(wp_ctx_get cpufreq_cpu_max_freq_khz) ]] && \
+            ceiling="   ceiling $(( $(wp_ctx_get cpufreq_cpu_max_freq_khz) / 1000 ))MHz"
+        [[ -n $(wp_ctx_get cpufreq_cpu_package_w) ]] && \
+            ceiling+="   package $(( $(wp_ctx_get cpufreq_cpu_package_w) / 1000 ))W"
+        printf '    clocks        %s%s\n' "$clock" "$ceiling"
+    fi
     local onbat; onbat=$(wp_ctx_get nut_ups_status)
     [[ -n $onbat ]] && printf '    ups           %s\n' "$onbat"
 
@@ -299,6 +349,26 @@ explain() {
             printf '    3. Try the charger that shipped with the machine, then a higher rated one.\n'
             printf '    4. A third party charger of the right wattage is fine. A dock or a splitter\n'
             printf '       in the chain is the usual culprit when the brick itself is correct.\n'
+            ;;
+        charge_stalled)
+            printf '    On mains and reporting charging, but the charge state has not moved\n'
+            printf '    under load. The pack is not accepting the charge it is being given.\n'
+            printf '\n  %s\n' "${C_BOLD}Do this, in order${C_RESET}"
+            printf '    1. Check the charger first: a failing brick often charges slowly\n'
+            printf '       before it stops charging at all.\n'
+            printf '    2. Then check the pack, and its contacts. A worn pack takes charge\n'
+            printf '       badly even from a good supply.\n'
+            printf '    3. Compare the charge rate with and without the dock before blaming\n'
+            printf '       either: wattpulse --history --tag dock, then again with undock.\n'
+            ;;
+        pd_flapping)
+            printf '    The USB-C supply keeps renegotiating while the rail otherwise holds\n'
+            printf '    steady. That is a contact problem at the dock, the cable or the\n'
+            printf '    charger, not a supply with too little headroom.\n'
+            printf '\n  %s\n' "${C_BOLD}Do this, in order${C_RESET}"
+            printf '    1. Reseat the cable at both ends, then try a different cable.\n'
+            printf '    2. Test the charger alone, with no dock in the path.\n'
+            printf '    3. Compare sag with the labels: --history --tag dock, then undock.\n'
             ;;
         capacity)
             printf '    The cells have worn. They sag under load exactly the way a bad adapter\n'
@@ -380,4 +450,74 @@ explain() {
     esac
     printf '\n'
     return 0
+}
+
+# ---------------------------------------------------------------------------
+# Labelled groups, the safe answer to "is the dock the problem".
+#
+# The tempting test is to unplug the dock and measure, which means switching a
+# plug. This does the same comparison from measurements already taken: label the
+# sessions with --tag and compare the groups. Nothing is switched, nothing is
+# cycled, and the comparison uses days of data rather than one lucky minute.
+# ---------------------------------------------------------------------------
+report_compare() {
+    local file=$1 spec=$2 days=${3:-90}
+    if [[ ! -r $file ]]; then
+        printf 'No history yet at %s\n\n' "$file"
+        return 0
+    fi
+
+    local host; host=$(hostname_s)
+    local cutoff; cutoff=$(date -d "-$days days" +%F 2>/dev/null || date +%F)
+
+    local -a wanted=()
+    read -r -a wanted <<< "${spec//,/ }"
+
+    printf '%s\n' "${C_BOLD}Labelled comparison on $host${C_RESET}"
+    printf '  %-18s %5s %10s %10s %10s %10s\n' "tag" "rows" "med V" "med sag" "med cap" "span"
+    local tag i rows=0
+    for tag in "${wanted[@]}"; do
+        [[ -n $tag ]] || continue
+        local -a gv=() gs=() gh=() gd=()
+        while IFS=, read -r d h sup v sag hp cy pw ad vd cause ch fb gtag; do
+            [[ $d == date || -z ${d:-} ]] && continue
+            [[ $h == "$host" ]] || continue
+            [[ $gtag == "$tag" ]] || continue
+            [[ -n $cutoff && $d < $cutoff ]] && continue
+            gd+=("$d"); gv+=("$v"); gs+=("$sag"); gh+=("$hp")
+        done < "$file"
+        if (( ${#gv[@]} == 0 )); then
+            printf '  %-18s %5s %s\n' "$tag" "0" "no rows with this tag in the window"
+            continue
+        fi
+        local -a real_h=()
+        for hp in "${gh[@]}"; do [[ $hp == null ]] || real_h+=("$hp"); done
+        printf '  %-18s %5d %10s %9s%% %9s%% %10s\n' \
+            "$tag" "${#gv[@]}" "$(median_of "${gv[@]}")" "$(median_of "${gs[@]}")" \
+            "$( (( ${#real_h[@]} > 0 )) && median_of "${real_h[@]}" || printf 'n/a')" \
+            "${gd[0]} to ${gd[${#gd[@]}-1]}"
+        rows=$(( rows + ${#gv[@]} ))
+    done
+
+    if (( rows == 0 )); then
+        printf '\n  No rows matched. Label a session with --tag NAME and rerun.\n'
+        return 0
+    fi
+
+    printf '\n  Compare the med sag column first: that is the number a dock moves.\n'
+    printf '  A gap of a couple of percent between two tags on the same machine is a\n'
+    printf '  real difference in what is feeding it, not measurement noise.\n'
+    return 0
+}
+
+# report_tags: what labels exist, so --compare can be spelled without guessing.
+report_tags() {
+    local file=$1
+    [[ -r $file ]] || return 1
+    local header
+    header=$(head -1 "$file")
+    [[ $header == *,tag ]] || { printf 'no tag column in %s\n' "$file"; return 1; }
+    local host; host=$(hostname_s)
+    tail -n +2 "$file" | awk -F, -v host="$host" '$2 == host { print $14 }' \
+        | sort | uniq -c | sort -rn
 }

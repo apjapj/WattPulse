@@ -43,6 +43,10 @@ PS_ONLINE=""         # mains or USB-C PD present, "0" or "1"
 PS_VOLT_FLOOR_UV=0   # critical floor for the rail
 PS_NOMINAL_V_UV=0    # nominal rail
 PS_SUPPLY_NAME=""    # what the primary reader measured, for display
+PS_ENERGY_NOW_UWH="" # charge in the pack, micro watt or ampere hours
+PS_ENERGY_FULL_UWH=""
+PS_ENERGY_DESIGN_UWH=""
+PS_ENERGY_UNIT=""    # uWh or uAh, as the driver publishes it
 PS_PRIMARY_READER=""
 
 # Owned by the sysfs reader, declared here so `set -u` is satisfied for every
@@ -180,6 +184,16 @@ reader_detect() {
 }
 
 # ---------------------------------------------------------------------------
+# reader_can_stand_alone: true unless the reader declares itself context only.
+# A context only reader adds to a measurement made by somebody else, so on its own
+# it is not evidence that the machine can be measured at all.
+# ---------------------------------------------------------------------------
+reader_can_stand_alone() {
+    declare -F "reader_${1}_context_only" >/dev/null || return 0
+    ! reader_"$1"_context_only
+}
+
+# ---------------------------------------------------------------------------
 # reader_read_all: run every active reader. The first one to produce a voltage
 # becomes the primary rail and its reading is kept. Later readers still run,
 # because the cheap ones see things the primary cannot: throttle flags on a Pi,
@@ -194,7 +208,17 @@ reader_read_all() {
         wp_ctx_reset "$name"
         reader_reset
         reader_"$name"_read || continue
-        produced=1
+        # A reader that only adds context cannot, on its own, make a machine
+        # measurable. cpufreq publishes clocks and throttle state on a desktop
+        # with no battery in it at all, and counting that as hardware found turns
+        # "there is nothing here to measure" into a healthy report, which is the
+        # one thing a diagnostic must never do.
+        if declare -F "reader_${name}_context_only" >/dev/null \
+           && reader_"$name"_context_only; then
+            [[ -n $PS_PRIMARY_READER ]] && produced=1
+        else
+            produced=1
+        fi
         wp_ctx_flush
         if [[ -z $PS_PRIMARY_READER && $PS_VOLT_UV -gt 0 ]]; then
             PS_PRIMARY_READER=$name

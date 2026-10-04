@@ -277,13 +277,235 @@ out=$(WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT
     "$WP" -t 3 -i 1 --no-journal 2>&1)
 assert_contains "the summary reports the load level" "$out" "LOAD:"
 
+printf '\n\033[1mthrottle: why the clocks moved\033[0m\n'
+
+# A fixture of cpufreq and thermal_throttle, so the attribution is tested without
+# needing a laptop that is actually throttling. Two spellings of the throttle
+# counters exist in the tree, one inside thermal_throttle and one in a directory
+# of its own, and neither is universal, so the fixture uses the first and the
+# reader checks both.
+mkdir -p "$WORK/tf/cpu/cpu0/cpufreq"
+mkdir -p "$WORK/tf/cpu/cpu0/thermal_throttle"
+printf 'powersave\n' > "$WORK/tf/cpu/cpu0/cpufreq/scaling_governor"
+printf 'balance_performance\n' > "$WORK/tf/cpu/cpu0/cpufreq/energy_performance_preference"
+printf '2000000\n' > "$WORK/tf/cpu/cpu0/cpufreq/scaling_cur_freq"
+printf '2900000\n' > "$WORK/tf/cpu/cpu0/cpufreq/scaling_max_freq"
+printf '4500000\n' > "$WORK/tf/cpu/cpu0/cpufreq/cpuinfo_max_freq"
+printf '7\n' > "$WORK/tf/cpu/cpu0/thermal_throttle/core_throttle_count"
+printf '3\n' > "$WORK/tf/cpu/cpu0/thermal_throttle/package_throttle_count"
+
+cpu_run() { # cpu_run <args...> : the cpufreq reader alongside a real battery rail
+    WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_READER_ORDER=sysfs,cpufreq \
+    WATTPULSE_CPUFREQ_ROOT="$WORK/tf/cpu" \
+    WATTPULSE_POWERCAP_ROOT=/nonexistent \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" "$@" --no-journal
+}
+
+cpu_run -t 3 -i 1 --jsonl "$WORK/thr.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/thr.jsonl")" > "$WORK/thr.json"
+assert_eq "a capped clock is attributed" "$(json_get "$WORK/thr.json" cpufreq_cpu_max_capped)" "1"
+assert_eq "the reason names the cap" "$(json_get "$WORK/thr.json" throttle_reason)" "clock_capped"
+assert_eq "the governor is reported" "$(json_get "$WORK/thr.json" cpufreq_cpu_governor)" "powersave"
+assert_eq "the hardware ceiling is reported" "$(json_get "$WORK/thr.json" cpufreq_cpu_ceiling_khz)" "4500000"
+assert_eq "throttle counters are published" "$(json_get "$WORK/thr.json" cpufreq_cpu_package_throttle_count)" "3"
+
+# The counters only mean something as a delta inside one session, so a rising
+# count has to be called out as happening now rather than reported as a lifetime
+# total nobody can act on.
+cat > "$WORK/throttle.sh" <<'THROTTLE'
+#!/usr/bin/env bash
+target="$1"
+i=0
+while [[ -e $target ]]; do
+    i=$(( i + 1 ))
+    (( i > 2 )) && printf '9\n' > "$target"
+    sleep 1
+done
+THROTTLE
+chmod +x "$WORK/throttle.sh"
+"$WORK/throttle.sh" "$WORK/tf/cpu/cpu0/thermal_throttle/package_throttle_count" &
+thr_pid=$!
+cpu_run -t 5 -i 1 --jsonl "$WORK/thr2.jsonl" >/dev/null 2>&1
+kill "$thr_pid" 2>/dev/null
+wait "$thr_pid" 2>/dev/null
+if grep -q '"cpufreq_cpu_package_throttled_now":1' "$WORK/thr2.jsonl"; then
+    ok "a rising throttle counter is flagged"
+else
+    no "a rising throttle counter is flagged" "$(cat "$WORK/thr2.jsonl")"
+fi
+
+printf '4500000\n' > "$WORK/tf/cpu/cpu0/cpufreq/scaling_max_freq"
+cpu_run --once --jsonl "$WORK/thr3.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/thr3.jsonl")" > "$WORK/thr3.json"
+assert_eq "an uncapped clock is not a fault" "$(json_get "$WORK/thr3.json" throttle_reason)" "none"
+
+# A deliberate turbo cap is not a fault either, and saying so is the difference
+# between "something is wrong" and "the firmware did that on purpose".
+mkdir -p "$WORK/tf/cpu/intel_pstate"
+printf '1\n' > "$WORK/tf/cpu/intel_pstate/no_turbo"
+printf '2900000\n' > "$WORK/tf/cpu/cpu0/cpufreq/scaling_max_freq"
+cpu_run --once --jsonl "$WORK/thr4.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/thr4.jsonl")" > "$WORK/thr4.json"
+assert_eq "a deliberate turbo cap is named as such" "$(json_get "$WORK/thr4.json" throttle_reason)" "turbo_disabled"
+assert_eq "the cap itself is published" "$(json_get "$WORK/thr4.json" cpufreq_cpu_turbo_disabled)" "1"
+rm -rf "$WORK/tf/cpu/intel_pstate"
+
+printf '\n\033[1mcharge: rate, time to full and the stall\033[0m\n'
+
+# A charging pack, so the rate has something to measure.
+rm -rf "$WORK/fixtures/charging"
+cp -r "$FIXTURES/macbook" "$WORK/fixtures/charging"
+printf 'Charging\n' > "$WORK/fixtures/charging/power_supply/BAT0/status"
+printf '20000000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_now"
+printf '61500000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_full"
+
+# A background writer stands in for a pack actually charging, so the rate is a
+# real delta between two readings rather than a fixed number in a fixture. The
+# write is atomic, because a reader that catches a truncated file sees an empty
+# reading, and real sysfs attributes are never observed half written.
+cat > "$WORK/fill.sh" <<'FILLER'
+#!/usr/bin/env bash
+target="$1"
+step=$2
+i=0
+while [[ -e $target ]]; do
+    i=$(( i + 1 ))
+    printf '%d\n' "$(( 20000000 + i * step ))" > "$target.new"
+    mv -f "$target.new" "$target"
+    sleep 1
+done
+FILLER
+chmod +x "$WORK/fill.sh"
+
+"$WORK/fill.sh" "$WORK/fixtures/charging/power_supply/BAT0/energy_now" 1500000 &
+fill_pid=$!
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -t 5 -i 1 --no-journal --jsonl "$WORK/charging.jsonl" >/dev/null 2>&1
+kill "$fill_pid" 2>/dev/null
+wait "$fill_pid" 2>/dev/null
+# The rate is judged over the session, not on the final sample: the writer stops
+# before the run ends, so the last sample legitimately reads zero.
+rate=$(awk -v f='"charge_rate_pct_hour":' '
+    { i = index($0, f)
+      if (i) { v = substr($0, i + length(f)); sub(/[^0-9.\-].*$/, "", v)
+               if (v + 0 > m) m = v + 0 } }
+    END { print m + 0 }' "$WORK/charging.jsonl")
+if (( ${rate%.*} > 0 )); then
+    ok "a charging pack reports a rate ($rate% per hour)"
+else
+    no "a charging pack reports a rate" "best rate seen was [$rate]"
+fi
+printf '%s' "$(tail -1 "$WORK/charging.jsonl")" > "$WORK/charging.json"
+mtf=$(json_get "$WORK/charging.json" minutes_to_full)
+if [[ $mtf != null && $mtf -gt 0 ]]; then
+    ok "time to full is estimated ($mtf minutes)"
+else
+    no "time to full is estimated" "got [$mtf]"
+fi
+if grep -q '"charge_stalled":false' "$WORK/charging.jsonl"; then
+    ok "a moving pack is not a stall"
+else
+    no "a moving pack is not a stall" "$(cat "$WORK/charging.jsonl")"
+fi
+
+# The same pack not moving at all, on mains, under load: a stall. The load is a
+# fake in PATH because the stall rule is only judged under load and stress-ng is
+# not installed everywhere.
+printf '20000000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_now"
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/stress-ng" <<'FAKESTRESS'
+#!/usr/bin/env bash
+exec sleep 300
+FAKESTRESS
+chmod +x "$WORK/fakebin/stress-ng"
+PATH="$WORK/fakebin:$PATH" \
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_CHARGE_STALL_SAMPLES=2 \
+WATTPULSE_RIPPLE_WARN_PCT=90 WATTPULSE_HEALTH_WARN_PCT=10 \
+WATTPULSE_SAG_WARN_PCT=99 WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -s --stress-secs 20 -t 6 -i 1 --no-journal --jsonl "$WORK/stalled.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/stalled.jsonl")" > "$WORK/stalled.json"
+assert_eq "a pack on mains that will not charge is a stall" "$(json_get "$WORK/stalled.json" charge_stalled)" "true"
+assert_eq "the rate of a stalled pack reads zero" "$(json_get "$WORK/stalled.json" charge_rate_pct_hour)" "0.00"
+assert_eq "the cause is named" "$(json_get "$WORK/stalled.json" verdict_cause)" "charge_stalled"
+
+printf '\n\033[1mwear: what the lost capacity costs\033[0m\n'
+
+# 85.5 Wh design, 61.5 Wh actual: 24 Wh gone, at the default 0.35 per watt hour.
+out=$(run macbook -t 2 -i 1 --no-journal --jsonl "$WORK/wear.jsonl" 2>/dev/null)
+printf '%s' "$(tail -1 "$WORK/wear.jsonl")" > "$WORK/wear.json"
+assert_eq "lost capacity is in watt hours" "$(json_get "$WORK/wear.json" capacity_lost_wh)" "24.0"
+assert_eq "lost capacity is costed" "$(json_get "$WORK/wear.json" capacity_cost)" "8.40"
+
+out=$(WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_CAPACITY_COST_MILLI_PER_WH=1000 NO_COLOR=1 "$WP" --once --no-journal 2>/dev/null)
+assert_contains "the cost rate is configurable" "$out" '"capacity_cost":24.0'
+
+printf '\n\033[1mlabels: comparing with and without a dock\033[0m\n'
+
+hist="$WORK/tagged.csv"
+rm -f "$hist"
+for tag in dock undock; do
+    WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+        WATTPULSE_HISTORY="$hist" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+        WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+        "$WP" --once --history --tag "$tag" >/dev/null 2>&1
+done
+rows=$(wc -l < "$hist")
+assert_eq "both labels are recorded on the same day" "$rows" "3"
+last=$(tail -1 "$hist")
+if [[ ${last##*,} == undock ]]; then
+    ok "the label lands in the tag column"
+else
+    no "the label lands in the tag column" "$last"
+fi
+
+# A comma or a quote in a label would shift every later column, which is the same
+# class of silent corruption this tool exists to catch in hardware.
+hostile="$WORK/hostile.csv"
+rm -f "$hostile"
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+WATTPULSE_HISTORY="$hostile" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" --once --history --tag 'a,b"c' >/dev/null 2>&1
+cols=$(head -1 "$hostile" | awk -F, '{print NF}')
+assert_eq "the header has the full column count" "$cols" "14"
+rowcols=$(sed -n '2p' "$hostile" | awk -F, '{print NF}')
+assert_eq "a hostile label does not shift the columns" "$rowcols" "14"
+lastfield=$(sed -n '2p' "$hostile" | awk -F, '{print $NF}')
+assert_eq "the hostile label is stored sanitised" "$lastfield" "a_b_c"
+
+out=$(WATTPULSE_HISTORY="$hist" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+assert_contains "the comparison names both groups" "$out" "dock"
+assert_contains "the comparison reports medians" "$out" "med sag"
+assert_contains "the comparison explains how to read itself" "$out" "number a dock moves"
+assert_missing "the comparison is not an unplug instruction" "$out" "unplug"
+assert_missing "the comparison never switches anything" "$out" "switch off"
+
+out=$(WATTPULSE_HISTORY="$hist" NO_COLOR=1 "$WP" --list-tags 2>&1)
+assert_contains "labels can be listed" "$out" "dock"
+
+# A history file written before the tag column existed must still read, or adding
+# the column would silently break every existing installation.
+old="$WORK/oldhistory.csv"
+head -1 "$hist" | sed 's/,tag$//' > "$old"
+tail -n +2 "$hist" | cut -d, -f1-13 >> "$old"
+out=$(WATTPULSE_HISTORY="$old" NO_COLOR=1 "$WP" --report-history --days 400 2>&1)
+assert_contains "a history without a tag column still reads" "$out" "Health trend"
+
 printf '\n\033[1mprobe: the fleet view\033[0m\n'
 
 out=$(run macbook --probe 2>/dev/null)
 printf '%s' "$out" > "$WORK/probe.json"
 if have jq; then jq -e . "$WORK/probe.json" >/dev/null 2>&1 && ok "the probe is valid JSON" || no "the probe is valid JSON"; fi
 assert_eq "the probe names the host" "$(json_get "$WORK/probe.json" host)" "$(hostname)"
-assert_eq "the probe lists the readers" "$(json_get "$WORK/probe.json" readers)" "sysfs upower vcgencmd nut hwmon"
+assert_eq "the probe lists the readers" "$(json_get "$WORK/probe.json" readers)" "sysfs upower vcgencmd nut hwmon cpufreq"
 assert_contains "the probe reports the reader in use" "$(json_get "$WORK/probe.json" reader)" "sysfs"
 assert_eq "the probe reports the nominal source" "$(json_get "$WORK/probe.json" nominal_source)" "sysfs:voltage_max_design"
 assert_contains "the probe reports sink readiness" "$(json_get "$WORK/probe.json" sinks)" "influxdb=unconfigured"

@@ -11,6 +11,14 @@
 # which is the whole point of the reader contract and invisible to shellcheck.
 # AC_PRESENT is consumed by --doctor.
 
+# USB-C PD renegotiation tracking state. The epsilon keeps ordinary settling of
+# the rail from counting as a negotiation: 20 mV is below what a renegotiation
+# steps by and above the noise a settled rail shows.
+PD_SUPPLY=""
+PD_LAST_VOLT_UV=""
+PD_CHANGES=0
+PD_VOLT_EPSILON_UV=20000
+
 ps_cache_uevents() {
     local dir name line key val
     for dir in "$WATTPULSE_SYSFS_ROOT"/*; do
@@ -97,6 +105,17 @@ reader_sysfs_read() {
         BAT_SUPPLY=$fallback
         [[ -n $fallback ]] && SUPPLY_KIND="mains"
     fi
+    # A USB-C PD source alongside a battery: that is the dock or the charger, and
+    # it is the rail that renegotiates.
+    if [[ -n $BAT_SUPPLY && -z $PD_SUPPLY ]]; then
+        while IFS= read -r name; do
+            [[ -n $name && $name != "$BAT_SUPPLY" ]] || continue
+            ps_get "$name" type || continue
+            case "${PS_VAL,,}" in
+                usb*) PD_SUPPLY=$name; break ;;
+            esac
+        done < <(list_supplies)
+    fi
     [[ -n $BAT_SUPPLY ]] || return 1
     if [[ $SUPPLY_KIND == mains ]]; then
         ps_get "$BAT_SUPPLY" type && SUPPLY_KIND=${PS_VAL,,}
@@ -116,19 +135,46 @@ reader_sysfs_read() {
         ps_get "$BAT_SUPPLY" power_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_POWER_MW=$PS_VAL
     fi
 
+    # Charge state, as an absolute amount rather than a percentage, which is what
+    # time to full and a charge rate need. microWh on most drivers, microAh on a
+    # Pi, so both spellings are tried and the unit is recorded either way.
+    local now_u="" full_u="" design_u="" now_c="" full_c="" design_c=""
+    ps_get "$BAT_SUPPLY" energy_now && now_u=$PS_VAL
+    ps_get "$BAT_SUPPLY" energy_full && full_u=$PS_VAL
+    ps_get "$BAT_SUPPLY" energy_full_design && design_u=$PS_VAL
+    ps_get "$BAT_SUPPLY" charge_now && now_c=$PS_VAL
+    ps_get "$BAT_SUPPLY" charge_full && full_c=$PS_VAL
+    ps_get "$BAT_SUPPLY" charge_full_design && design_c=$PS_VAL
+    if [[ $now_u =~ ^[0-9]+$ && $full_u =~ ^[0-9]+$ ]]; then
+        PS_ENERGY_NOW_UWH=$now_u
+        PS_ENERGY_FULL_UWH=$full_u
+        PS_ENERGY_UNIT="uWh"
+    elif [[ $now_c =~ ^[0-9]+$ && $full_c =~ ^[0-9]+$ ]]; then
+        PS_ENERGY_NOW_UWH=$now_c
+        PS_ENERGY_FULL_UWH=$full_c
+        PS_ENERGY_UNIT="uAh"
+    fi
+    if [[ $design_u =~ ^[0-9]+$ ]] && (( design_u > 0 )); then
+        PS_ENERGY_DESIGN_UWH=$design_u
+    elif [[ $design_c =~ ^[0-9]+$ ]] && (( design_c > 0 )); then
+        PS_ENERGY_DESIGN_UWH=$design_c
+    fi
+
     # Capacity against design capacity: the single most useful number for a
     # suspect battery, and the one that stops a worn pack being blamed on the
     # adapter.
-    full=""; design=""
-    ps_get "$BAT_SUPPLY" energy_full && full=$PS_VAL
-    ps_get "$BAT_SUPPLY" energy_full_design && design=$PS_VAL
+    local full="" design=""
+    [[ $full_u =~ ^[0-9]+$ ]] && full=$full_u
+    [[ $design_u =~ ^[0-9]+$ ]] && design=$design_u
     if [[ ! $full =~ ^[0-9]+$ || ! $design =~ ^[0-9]+$ || "$design" -le 0 ]]; then
         full=""; design=""
-        ps_get "$BAT_SUPPLY" charge_full && full=$PS_VAL
-        ps_get "$BAT_SUPPLY" charge_full_design && design=$PS_VAL
+        [[ $full_c =~ ^[0-9]+$ ]] && full=$full_c
+        [[ $design_c =~ ^[0-9]+$ ]] && design=$design_c
     fi
     if [[ $full =~ ^[0-9]+$ && $design =~ ^[0-9]+$ ]] && (( design > 0 )); then
         PS_HEALTH_PCT=$(( full * 10000 / design ))
+        wp_ctx energy_design_uwh "$design"
+        wp_ctx energy_full_uwh "$full"
     fi
 
     # A charge limit set by firmware is worth reporting: it changes what the
@@ -157,6 +203,25 @@ reader_sysfs_read() {
         # microvolt * microamp is 1e-12 W, so watts divide by 1e12.
         wp_ctx adapter_w "$(( vmax * cmax / 1000000000000 ))"
         wp_ctx adapter_rating_source "sysfs:voltage_max*current_max"
+    fi
+
+    # USB-C PD renegotiation. A dock that renegotiates every few minutes is a
+    # real and confusing fault: nothing drops out, the voltage simply keeps
+    # moving. There is no uevent for the transition itself, so the transition is
+    # detected by watching the negotiated rail, which is what the negotiation
+    # changes.
+    if [[ -n $PD_SUPPLY && $PD_SUPPLY != "$BAT_SUPPLY" ]]; then
+        local pd_v=""
+        ps_get "$PD_SUPPLY" voltage_now && pd_v=$PS_VAL
+        if [[ $pd_v =~ ^[0-9]+$ ]] && (( pd_v > 0 )); then
+            if [[ -n $PD_LAST_VOLT_UV ]] && (( (pd_v - PD_LAST_VOLT_UV) > PD_VOLT_EPSILON_UV || (PD_LAST_VOLT_UV - pd_v) > PD_VOLT_EPSILON_UV )); then
+                PD_CHANGES=$(( PD_CHANGES + 1 ))
+                wp_ctx pd_last_change_at "$(now_iso)"
+            fi
+            PD_LAST_VOLT_UV=$pd_v
+            wp_ctx pd_voltage_v "$(jdec "$pd_v" 1000000 2)"
+            wp_ctx pd_voltage_changes "$PD_CHANGES"
+        fi
     fi
 
     # Mains presence: any non-battery supply reporting online.

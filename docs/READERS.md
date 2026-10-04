@@ -13,6 +13,7 @@ the variables, not the call sites.
 | `30-vcgencmd.sh` | Raspberry Pi firmware throttle and under-voltage flags |
 | `40-nut.sh` | A UPS through NUT (`upsc`) or apcupsd (`apcaccess`) |
 | `50-hwmon.sh` | Motherboard rails through hwmon, with the driver's own critical limits |
+| `60-cpufreq.sh` | Clock ceiling, hardware ceiling, governor, turbo switch and throttle counters, plus package power from RAPL. Context only |
 
 ## The contract
 
@@ -20,6 +21,16 @@ the variables, not the call sites.
 reader_<name>_detect()   # 0 when this reader has something to say
 reader_<name>_read()     # fills the variables, returns 0 on success
 ```
+
+A reader that publishes no rail and cannot stand on its own also defines:
+
+```bash
+reader_<name>_context_only()   # 0 means "I only add context"
+```
+
+This is what `60-cpufreq.sh` does. A desktop with no battery in it publishes clock
+and throttle state, and without this a machine there is nothing to measure on
+would be reported as healthy.
 
 File names carry a number so the load order is deterministic:
 `30-vcgencmd.sh` defines `reader_vcgencmd_detect` and `reader_vcgencmd_read`.

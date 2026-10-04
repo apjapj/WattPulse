@@ -146,6 +146,9 @@ parse_args() {
             --no-history) HISTORY_FILE=/dev/null ;;
             --explain) EXPLAIN_ONLY=true ;;
             --report-history) REPORT_HISTORY=true ;;
+            --tag) need_value "$1" "${2:-}"; HISTORY_TAG=$2; shift ;;
+            --compare) need_value "$1" "${2:-}"; COMPARE_TAGS=$2; shift ;;
+            --list-tags) LIST_TAGS=true ;;
             --days) need_value "$1" "${2:-}"
                 is_uint "$2" || usage_error "--days needs a whole number"
                 HISTORY_DAYS=$2; shift ;;

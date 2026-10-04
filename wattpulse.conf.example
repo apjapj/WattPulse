@@ -37,6 +37,22 @@ WATTPULSE_FLOOR_RATIO=0.90
 # a fault, because worn cells cause exactly the sag a bad adapter would.
 WATTPULSE_HEALTH_WARN_PCT=80
 
+# --- Battery behaviour ------------------------------------------------------
+# Consecutive samples with the charge state not moving, while charging on mains
+# under a load test, before a stalled pack is reported. Nothing is claimed
+# outside a load test, because a slow charge on an idle machine is normal.
+#WATTPULSE_CHARGE_STALL_SAMPLES=3
+
+# Price of a replacement watt hour, in thousandths, used to put a money figure
+# on capacity lost against design capacity. The default of 350 is 0.35 per watt
+# hour. Set it to 0 to report the watt hours without the money.
+#WATTPULSE_CAPACITY_COST_MILLI_PER_WH=350
+
+# Voltage renegotiations on a USB source before the link is called unstable. A
+# cable or charger end that cannot hold the link renegotiates repeatedly, which
+# is often the first sign of a failing USB-C port or a marginal charger.
+#WATTPULSE_PD_FLAP_MAX=4
+
 # Force the nominal voltage, in volts, when auto detection picks the wrong
 # rail. Leave empty to let the driver decide. Known values: 12.6 for a 15 inch
 # MacBook Pro, 8.5 for a MacBook Air, 5.0 for a Raspberry Pi on USB-C.

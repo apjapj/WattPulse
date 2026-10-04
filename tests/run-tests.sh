@@ -533,6 +533,23 @@ test_case "processes: nothing is left running" && {
     assert_not_contains "quiet mode has no escape codes" "$out" $'\033'
 }
 
+test_case "sources: every script parses" && {
+    # A character dropped by an edit does not fail where it is written: bash
+    # reports it somewhere else entirely, which is how a missing quote in a config
+    # default turned into an error about the ASCII banner forty lines later. The
+    # parse is what catches it, so the parse is what gets asserted, over every file
+    # the tool and its sinks and tests are made of.
+    bad=""
+    file=""
+    for file in wattpulse.sh lib/*.sh lib/readers/*.sh plugins/*.sh \
+                tests/run-tests.sh tests/readers/*.sh tests/features/*.sh \
+                tests/prometheus/*.sh packaging/completions/wattpulse.bash; do
+        [[ -r $file ]] || continue
+        bash -n "$file" 2>/dev/null || bad+="$file "
+    done
+    assert_eq "every shell script parses" "$bad" ""
+}
+
 test_case "docs: version is consistent" && {
     version=$(sed -n 's/^readonly WATTPULSE_VERSION="\(.*\)"$/\1/p' "$WP" | head -1)
     header_version=$(sed -n 's/^# VERSION: \(.*\)$/\1/p' "$WP" | head -1)

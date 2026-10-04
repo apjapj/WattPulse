@@ -226,6 +226,106 @@ ripple_stddev_mv() {
     printf '%d' "$RIPPLE_STDDEV_MV"
 }
 
+# ---------------------------------------------------------------------------
+# Charge state: rate, time to full, and a stall.
+#
+# A charge rate is worth having because it is the other half of the adapter
+# question. If the machine draws more than the charger can supply, the pack
+# discharges while plugged in; if the charger is adequate but the pack never fills,
+# the pack is at the end of its life. Both look like "the battery is unhappy" from
+# the outside, and they have opposite fixes.
+# ---------------------------------------------------------------------------
+CHARGE_SEEN_UWH=""
+CHARGE_SEEN_AT=0
+CHARGE_RATE_BP=0        # percent of capacity per hour, basis points
+CHARGE_RATE_SET=false   # false until two readings exist to compare
+MINUTES_TO_FULL=0
+CAPACITY_LOST_MWH=0
+CAPACITY_COST=""
+CAPACITY_COST_MI=0
+CHARGE_STALL_SAMPLES=0
+CHARGE_STALLED=false
+
+charge_update() {
+    local now energy_now energy_full design_uwh
+    energy_now=$PS_ENERGY_NOW_UWH
+    energy_full=$PS_ENERGY_FULL_UWH
+    design_uwh=$PS_ENERGY_DESIGN_UWH
+    now=$(date +%s)
+    [[ -z $energy_now || ! $energy_now =~ ^[0-9]+$ ]] && return 0
+    [[ ! $energy_full =~ ^[0-9]+$ || "$energy_full" -le 0 ]] && return 0
+
+    # Time to full only means something while charging, and only when the pack is
+    # not already full, where it would be zero and divide badly.
+    if [[ ${PS_STATE,,} == charging || ${PS_STATE,,} == full ]] && (( energy_now < energy_full )); then
+        if [[ -n ${PS_POWER_MW:-} ]] && (( PS_POWER_MW > 0 )); then
+            # microWh over milliwatts is minutes, which is the unit wanted.
+            MINUTES_TO_FULL=$(( (energy_full - energy_now) / PS_POWER_MW ))
+        fi
+    fi
+
+    if [[ -n $CHARGE_SEEN_UWH ]] && (( now > CHARGE_SEEN_AT )); then
+        local d_energy=$(( energy_now - CHARGE_SEEN_UWH ))
+        local d_time=$(( now - CHARGE_SEEN_AT ))
+        # One second is the shortest interval worth dividing by, and the default
+        # interval is exactly that, so a guard stricter than this would mean the
+        # rate is never published at the settings people actually run.
+        if (( d_time >= 1 )); then
+            # Percent per hour, from the pack's own absolute state rather than
+            # from the reported percentage, which many drivers only update in
+            # whole percent and is too coarse to time anything with.
+            CHARGE_RATE_BP=$(( d_energy * 3600 * 100 / d_time / energy_full ))
+            # A rate of exactly zero is a measurement, not a missing one, and it is
+            # the number the stall is about. Reporting it as null would hide the
+            # very thing this was written to show.
+            CHARGE_RATE_SET=true
+
+            # A stall: charging, on mains, and the charge state is not moving.
+            # Only judged under load, because an idle machine trickles.
+            local loaded=false
+            [[ -n $STRESS_PID ]] && loaded=true
+            if $loaded && (( d_energy <= 0 )); then
+                CHARGE_STALL_SAMPLES=$(( CHARGE_STALL_SAMPLES + 1 ))
+                if (( CHARGE_STALL_SAMPLES >= WATTPULSE_CHARGE_STALL_SAMPLES )); then
+                    CHARGE_STALLED=true
+                fi
+            else
+                CHARGE_STALL_SAMPLES=0
+                CHARGE_STALLED=false
+            fi
+        fi
+    fi
+    CHARGE_SEEN_UWH=$energy_now
+    CHARGE_SEEN_AT=$now
+
+    # What the wear has cost, in watt hours. A percentage is abstract; losing
+    # 14 Wh of an 87 Wh pack is not, and that is the number someone budgets with.
+    if [[ $design_uwh =~ ^[0-9]+$ ]] && (( design_uwh > 0 )); then
+        local full_uwh=$energy_full
+        if (( full_uwh < design_uwh )); then
+            # microWh to milliWh, which is the unit a replacement pack is sold in.
+            CAPACITY_LOST_MWH=$(( (design_uwh - full_uwh) / 1000 ))
+            # Cost is carried in thousandths of a currency unit: lost watt hours
+            # times the price per watt hour. Doing it in integers keeps the answer
+            # exact, and the default of 350 means 0.35 per watt hour.
+            local lost_wh=$(( CAPACITY_LOST_MWH / 1000 ))
+            CAPACITY_COST_MI=$(( lost_wh * WATTPULSE_CAPACITY_COST_MILLI_PER_WH ))
+            CAPACITY_COST=$(jdec "$CAPACITY_COST_MI" 1000 2)
+        fi
+    fi
+    return 0
+}
+
+charge_rate_pct_hour() {
+    $CHARGE_RATE_SET || { printf 'null'; return; }
+    bp_str "$CHARGE_RATE_BP"
+}
+
+capacity_lost_wh() {
+    (( CAPACITY_LOST_MWH > 0 )) || { printf 'null'; return; }
+    jdec "$CAPACITY_LOST_MWH" 1000 1
+}
+
 record_load() {
     local tenths loaded=false
     tenths=$(load_avg_tenths)
@@ -284,6 +384,7 @@ record_sample() {
     [[ $PS_CURRENT_UA =~ ^[0-9]+$ ]] && LAST_CURRENT_UA=$PS_CURRENT_UA
     ripple_update "$PS_VOLT_UV"
     record_load
+    charge_update
     # The verdict is derived state, refreshed here so that anything reading it
     # afterwards (the history row, the sinks, the dashboard) sees this sample's
     # answer rather than the previous one's.
@@ -475,6 +576,18 @@ compute_verdict() {
         VERDICT_CAUSE="adapter_undersized"
         VERDICT_EXIT=$EXIT_FAULT
         VERDICT_REASON="on mains and under load, yet still discharging: the adapter is undersized"
+    elif $CHARGE_STALLED; then
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="charge_stalled"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="on mains and charging, but the charge state has not moved under load"
+    elif (( PD_CHANGES >= WATTPULSE_PD_FLAP_MAX )) && (( SAMPLE_COUNT >= 4 )); then
+        # Repeated renegotiation with the rail otherwise holding: the dock, the
+        # cable or the charger end is not making contact properly.
+        VERDICT="INTERMITTENT"
+        VERDICT_CAUSE="pd_flapping"
+        VERDICT_EXIT=$EXIT_INTERMITTENT
+        VERDICT_REASON="the USB-C supply renegotiated $PD_CHANGES times with the rail otherwise steady"
     elif (( RIPPLE_CV_BP > $(pct_bp "$WATTPULSE_RIPPLE_WARN_PCT") && SAMPLE_COUNT >= WATTPULSE_RIPPLE_MIN_SAMPLES )); then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="ripple"

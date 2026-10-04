@@ -4,6 +4,59 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.3.0
+
+Why the clocks moved, what the pack is doing, and what the wear costs. A sag
+number on its own cannot tell you whether the machine was throttled, whether the
+charger is keeping up, or whether the battery is simply old.
+
+### Added
+
+- **Throttle attribution**, in a new `lib/readers/60-cpufreq.sh`: clock ceiling,
+  hardware ceiling, current frequency, governor, energy performance preference,
+  the firmware's own `no_turbo` switch, the core and package throttle counters,
+  and a per interval delta of those counters. Payload fields
+  `cpufreq_cpu_*`, a `throttle_reason` of `none`, `clock_capped`,
+  `turbo_disabled`, `throttled` or `undervoltage`, and metrics
+  `wattpulse_clock_max_mhz`, `wattpulse_package_power_w`,
+  `wattpulse_throttle_count` and `wattpulse_throttled_now`. Package power is read
+  from RAPL where the kernel exposes it. Both spellings of the throttle counters
+  are checked, since reading only one finds nothing on about half of kernels.
+- **USB-C renegotiation detection.** A voltage move of more than 20 mV on a USB
+  source is a renegotiation, `WATTPULSE_PD_FLAP_MAX` of them is an unstable link,
+  and it is reported as `pd_flapping`. A cable or charger end that cannot hold
+  the link is the cause, and this is how it shows up before it browns out.
+- **Charge rate, time to full and stall.** `charge_rate_pct_hour` as percent of
+  capacity per hour and `minutes_to_full`, read from `energy_now` or `charge_now`
+  because the reported percentage is too coarse to time. A rate of zero is
+  published as a measurement rather than as a missing value.
+  `WATTPULSE_CHARGE_STALL_SAMPLES` samples with the charge state not moving, while
+  charging on mains under load, is a stall, reported as `charge_stalled`.
+- **Capacity loss and its cost.** `capacity_lost_wh` from full against design
+  capacity, and `capacity_cost` from `WATTPULSE_CAPACITY_COST_MILLI_PER_WH`.
+- **Labelled history.** `--tag`, `--compare A,B` and `--list-tags`, with medians
+  per group. One row per day per label, so a dock and undock comparison works on
+  the same day. The label is the last column and characters outside a conservative
+  allow list become one underscore, so no label can shift a CSV column. A history
+  file written before the column existed still reads.
+- `WATTPULSE_CAPACITY_COST_MILLI_PER_WH`, `WATTPULSE_CHARGE_STALL_SAMPLES` and
+  `WATTPULSE_PD_FLAP_MAX`.
+
+### Changed
+
+- A reader may now declare itself context only, meaning it cannot on its own make
+  a machine measurable. cpufreq does: a desktop with no battery in it publishes
+  clocks and throttle state, and counting that as hardware found would report a
+  machine there is nothing to measure on as healthy. `--doctor` and the startup
+  warning now say so explicitly.
+- The charge rate no longer needs a two second minimum interval, which at the
+  default one second sampling interval meant it was never published at all.
+
+### Fixed
+
+- A measured charge rate of zero was reported as `null`, hiding the one value that
+  identifies a pack at the end of its life.
+
 ## 4.2.0
 
 Prometheus done properly, and two things that make a sag number trustworthy.

@@ -1,13 +1,13 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.2.0
+# VERSION: 4.3.0
 # DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
 #              fault verdict engine, and plugin sinks for external dashboards.
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.2.0"
+readonly WATTPULSE_VERSION="4.3.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Snapshot of the environment exactly as the caller provided it, taken before a
@@ -49,6 +49,14 @@ WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
 # drying out shows this long before it browns out.
 WATTPULSE_RIPPLE_WARN_PCT="${WATTPULSE_RIPPLE_WARN_PCT:-3.0}"
 WATTPULSE_RIPPLE_MIN_SAMPLES="${WATTPULSE_RIPPLE_MIN_SAMPLES:-4}"
+# What a worn pack cost, in currency per watt hour. The default is a mid range
+# replacement cell price, and it exists to turn a percentage into a number.
+WATTPULSE_CAPACITY_COST_MILLI_PER_WH="${WATTPULSE_CAPACITY_COST_MILLI_PER_WH:-350}"
+# Consecutive loaded samples with a charging pack and no movement in its charge
+# state, before the stall is called a fault.
+WATTPULSE_CHARGE_STALL_SAMPLES="${WATTPULSE_CHARGE_STALL_SAMPLES:-3}"
+# USB-C renegotiations in one session before the dock or cable is called flaky.
+WATTPULSE_PD_FLAP_MAX="${WATTPULSE_PD_FLAP_MAX:-4}"
 
 # Exit codes, documented in README.md.
 readonly EXIT_OK=0
@@ -71,6 +79,9 @@ DOCTOR_JSON=false
 EXPLAIN_ONLY=false
 TEST_SINK=""
 REPORT_HISTORY=false
+HISTORY_TAG=""
+COMPARE_TAGS=""
+LIST_TAGS=false
 HISTORY_DAYS=90
 EXPLAIN_EXIT=0
 PLUGIN_LIST=""
@@ -104,12 +115,9 @@ for _wp_candidate in "$SELF_DIR" "$SELF_DIR/.." "$SELF_DIR/../share/wattpulse" \
 done
 unset _wp_candidate
 if [[ -z $LIB_ROOT ]]; then
-    printf 'wattpulse: cannot find the wattpulse libraries.
-' >&2
-    printf 'Looked for lib/measure.sh next to %s and under share/wattpulse.
-' "$SELF_DIR" >&2
-    printf 'Run the tool from a checkout, or reinstall with "make install".
-' >&2
+    printf 'wattpulse: cannot find the wattpulse libraries.\n' >&2
+    printf 'Looked for lib/measure.sh next to %s and under share/wattpulse.\n' "$SELF_DIR" >&2
+    printf 'Run the tool from a checkout, or reinstall with "make install".\n' >&2
     exit 3
 fi
 
@@ -368,9 +376,19 @@ main() {
         selftest
         exit $?
     fi
+    if $LIST_TAGS; then
+        INFO_MODE=true
+        printf 'Labels in %s, most used first:\n\n' "$WATTPULSE_HISTORY"
+        report_tags "$WATTPULSE_HISTORY"
+        exit 0
+    fi
     if $REPORT_HISTORY; then
         INFO_MODE=true
-        report "${WATTPULSE_HISTORY}" "$HISTORY_DAYS"
+        if [[ -n $COMPARE_TAGS ]]; then
+            report_compare "${WATTPULSE_HISTORY}" "$COMPARE_TAGS" "$HISTORY_DAYS"
+        else
+            report "${WATTPULSE_HISTORY}" "$HISTORY_DAYS"
+        fi
         exit 0
     fi
     if $EXPLAIN_ONLY; then
@@ -395,8 +413,20 @@ main() {
         WATTPULSE_EVENT_LOG=/dev/null
     fi
 
-    if (( ${#ACTIVE_READERS[@]} == 0 )); then
+    # Detected is not the same as able to measure. A reader that only adds context
+    # cannot make an unmeasurable machine measurable, and saying otherwise would
+    # leave a desktop with no battery in it looking healthy.
+    local standalone=0 reader
+    for reader in "${ACTIVE_READERS[@]}"; do
+        if reader_can_stand_alone "$reader"; then
+            standalone=1
+            break
+        fi
+    done
+    if (( standalone == 0 )); then
         warn "no reader found usable hardware, nothing can be measured"
+        (( ${#ACTIVE_READERS[@]} > 0 )) && \
+            warn "readers found, but none of them measure a rail: ${ACTIVE_READERS[*]}"
         warn "run --doctor to see what this kernel exposes"
     elif [[ -z $BAT_SUPPLY && -n $UPOWER_BAT ]]; then
         msg "no battery present, reading $UPOWER_BAT through upower"

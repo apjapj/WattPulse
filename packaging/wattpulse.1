@@ -1,4 +1,4 @@
-.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.2.0" "User Commands"
+.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.3.0" "User Commands"
 .SH NAME
 wattpulse \- power diagnostics for Linux laptops, single board computers and desktops
 .SH SYNOPSIS
@@ -98,6 +98,19 @@ Never write history.
 .TP
 .B \-\-report\-history
 Print the history table, trend sparklines and the drift against earlier readings.
+.TP
+.BI \-\-tag " NAME"
+Label this session's history row, for example
+.B dock
+or
+.BR undock .
+One row is kept per day per label, so the two can be compared on the same day.
+.TP
+.BI \-\-compare " A,B"
+Compare the history medians of two labels and print them side by side.
+.TP
+.B \-\-list\-tags
+List the labels present in the history with their row counts.
 .TP
 .B \-\-days \fIN\fR"
 Window for
@@ -232,6 +245,19 @@ reading: it catches a flapping rail and will not catch a quiet one.
 .TP
 .B WATTPULSE_RIPPLE_MIN_SAMPLES
 Readings needed before the noise rule can fire. Default 4.
+.TP
+.B WATTPULSE_CHARGE_STALL_SAMPLES
+Consecutive samples with the charge state not moving, while charging on mains
+under load, before a stalled pack is reported. Default 3. Nothing is claimed
+outside a load test, because a slow charge on an idle machine is normal.
+.TP
+.B WATTPULSE_CAPACITY_COST_MILLI_PER_WH
+Price of a replacement watt hour, in thousandths, so the default 350 is 0.35 per
+watt hour. Set it to 0 to stop putting a money figure on capacity loss.
+.TP
+.B WATTPULSE_PD_FLAP_MAX
+Voltage renegotiations on a USB source before the link is reported as unstable.
+Default 4.
 .TP
 .B WATTPULSE_INTERVAL
 Seconds between readings. Default 2.

@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.2.0**
+Current version: **v4.3.0**
 
 ## Historical origins
 
@@ -22,6 +22,37 @@ being a millionaire, frequently relied on used or budget power supplies sourced 
 While these "bargain" adapters often work, they frequently exhibit erratic behavior: random screen
 dimming, unexpected CPU throttling, or rhythmic power cycling. WattPulse provides the transparency needed
 to trust your budget gear and make sure your "cheap" supply is not a liability to your logic board.
+
+## What v4.3 adds
+
+v4.2 made the Prometheus output correct and the sag number trustworthy. v4.3
+answers the questions a sag number cannot: why the clocks moved, what the pack is
+doing, what the wear costs, and whether the dock makes a difference.
+
+- **Throttle attribution.** A new cpufreq and thermal reader reports the clock
+  ceiling the scaling driver is allowing, the hardware ceiling above it, the
+  governor, the energy performance preference, the firmware's own turbo switch,
+  and the core and package throttle counters with a delta per interval. A sag
+  reading next to a capped clock says the throttling is the cause of it, and
+  `no_turbo` being set says the cap was deliberate, which is not a fault.
+- **USB-C renegotiation.** A USB source whose voltage moves by more than 20 mV is
+  renegotiating, and a cable or charger end that cannot hold the link does it
+  repeatedly. Counted, and named as `pd_flapping`.
+- **Charge rate and time to full**, read from `energy_now` rather than from the
+  reported percentage, which drivers update in whole percent and which is far too
+  coarse to time anything with. A rate of zero is published as `0.0`, not as null,
+  because a rate of zero with a good adapter is the finding.
+- **Charge stall detection.** On mains, charging, under load, and the charge state
+  not moving for several samples is a pack that will not take a charge. Outside a
+  load test nothing is claimed, because a slow charge on an idle laptop is normal.
+- **What the wear costs.** Lost capacity in watt hours, and the money, from a
+  configurable price per watt hour. A percentage is abstract; 24 Wh of an 87 Wh
+  pack is a number someone budgets with.
+- **Labelled A/B history.** `--tag` labels a session, `--compare A,B` puts the two
+  sets of rows side by side with medians, and `--list-tags` shows what labels
+  exist. The tag is the last column, so a history file written before it existed
+  still reads. WattPulse never switches anything off to run an experiment: the
+  labels record what you did, and the comparison reads them.
 
 ## What v4.1 adds
 
@@ -277,6 +308,9 @@ Watch which sinks are ready before you rely on them:
 | `--metrics FILE` | Write Prometheus text for the node_exporter textfile collector |
 | `--history` | Append one row a day to the health history |
 | `--no-history` | Never write history |
+| `--tag NAME` | Label this session's history row, for example `dock` or `undock` |
+| `--compare A,B` | Compare history medians between two labels |
+| `--list-tags` | List the labels present in the history, with their row counts |
 | `--report-history` | Print the history table, sparklines and drift |
 | `--days N` | Window for `--report-history` |
 | `--explain` | Plain English verdict with steps to take |

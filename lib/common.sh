@@ -188,6 +188,14 @@ wp_metric_help() {
         wattpulse_samples_loaded)   printf 'Readings taken while the load test was running.' ;;
         wattpulse_events_total)     printf 'Kernel power and ACPI events captured since this process started.' ;;
         wattpulse_write_age_seconds) printf 'Seconds since this file was written. Zero because it is written now.' ;;
+        wattpulse_charge_rate_pct_hour) printf 'Rate the pack is filling, as percent of capacity per hour. Zero is a measurement, not a missing one.' ;;
+        wattpulse_minutes_to_full)  printf 'Minutes until full at the present rate. Null unless charging and not already full.' ;;
+        wattpulse_capacity_lost_wh) printf 'Watt hours of capacity lost against design capacity.' ;;
+        wattpulse_package_power_w)  printf 'Processor package power from RAPL, where the kernel exposes it.' ;;
+        wattpulse_clock_max_mhz)    printf 'Clock ceiling the scaling driver is currently allowing, in megahertz.' ;;
+        wattpulse_throttle_count)   printf 'Processor package throttle events since boot, as the kernel counts them.' ;;
+        wattpulse_throttled_now)    printf 'Whether the throttle counter moved during the last interval.' ;;
+        wattpulse_charge_stalled)   printf 'Whether the pack is on mains, under load, and not filling.' ;;
         *) return 1 ;;
     esac
 }
@@ -198,7 +206,10 @@ wp_metric_type() {
         wattpulse_events_total) printf 'counter' ;;
         wattpulse_info|wattpulse_up|wattpulse_verdict) printf 'gauge' ;;
         wattpulse_*_v|wattpulse_*_pct|wattpulse_*_mv|wattpulse_*_w|\
+        wattpulse_*_mhz|wattpulse_*_wh|wattpulse_*_hour|\
+        wattpulse_minutes_to_full|wattpulse_charge_stalled|\
         wattpulse_cycles|wattpulse_load_avg|wattpulse_samples_loaded|\
+        wattpulse_throttle_count|wattpulse_throttled_now|\
         wattpulse_write_age_seconds) printf 'gauge' ;;
         *) return 1 ;;
     esac
@@ -303,6 +314,27 @@ wp_exposition() {
         [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] && WPV[wattpulse_ripple_mv]=$value
         value=$(wp_field "$payload" floor_breach)
         [[ $value == true ]] && WPV[wattpulse_floor_margin_v]=0
+        # What the pack is doing rather than how much of it is there. A rate of
+        # zero with a good adapter is a pack at the end of its life, and that is
+        # only visible as a rate, so it has to be a series and not a log line.
+        put wattpulse_charge_rate_pct_hour charge_rate_pct_hour
+        put wattpulse_minutes_to_full minutes_to_full
+        put wattpulse_capacity_lost_wh capacity_lost_wh
+        put wattpulse_package_power_w cpufreq_cpu_package_w
+        value=$(wp_field "$payload" cpufreq_cpu_max_freq_khz)
+        # The kernel publishes kilohertz and a dashboard shows megahertz, so the
+        # conversion happens here rather than in every consumer.
+        if [[ $value =~ ^[0-9]+$ ]]; then
+            WPV[wattpulse_clock_max_mhz]=$(( value / 1000 ))
+        fi
+        value=$(wp_field "$payload" cpufreq_cpu_package_throttle_count)
+        [[ $value =~ ^[0-9]+$ ]] && WPV[wattpulse_throttle_count]=$value
+        value=$(wp_field "$payload" cpufreq_cpu_package_throttled_now)
+        [[ $value == true || $value == 1 ]] && WPV[wattpulse_throttled_now]=1 \
+            || WPV[wattpulse_throttled_now]=0
+        value=$(wp_field "$payload" charge_stalled)
+        [[ $value == true ]] && WPV[wattpulse_charge_stalled]=1 \
+            || WPV[wattpulse_charge_stalled]=0
     fi
 
     # Info and liveness metrics are always present once a sample has been taken,

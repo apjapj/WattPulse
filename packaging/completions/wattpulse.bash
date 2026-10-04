@@ -26,6 +26,7 @@ _wattpulse() {
         --no-journal --no-dim
         -l --log-file -o --report --jsonl --metrics
         --history --no-history --report-history --days
+        --tag --compare --list-tags
         --explain --probe --test-sink --doctor --selftest -j --json
         --plugins --plugin-dir --no-plugins --list-plugins
         --quiet --no-color

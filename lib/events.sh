@@ -181,6 +181,12 @@ build_payload() {
     kv power_w "$(jdec "${PS_POWER_MW:-}" 1000 3)"
     kv health_pct "$(bp_or_null "${PS_HEALTH_PCT:-}")"
     kv cycles "$(jint "${PS_CYCLES:-}")"
+    kv charge_rate_pct_hour "$(charge_rate_pct_hour)"
+    kv minutes_to_full "$( [[ ${MINUTES_TO_FULL:-0} -gt 0 ]] && printf '%s' "$MINUTES_TO_FULL" || printf 'null' )"
+    kv charge_stalled "$CHARGE_STALLED"
+    kv capacity_lost_wh "$(capacity_lost_wh)"
+    kv capacity_cost "$( [[ -n $CAPACITY_COST ]] && printf '%s' "$CAPACITY_COST" || printf 'null' )"
+    kvs throttle_reason "$(throttle_reason)"
 
     kv sag_pct "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
     kv ripple_mv "$(ripple_stddev_mv)"
@@ -422,6 +428,36 @@ exposition_text() {
         put wattpulse_events_total "$EVENT_TOTAL"
         put wattpulse_samples_loaded "$SAMPLE_COUNT_LOAD"
         put wattpulse_load_avg "$(bp_str "$LOAD_AVG_TENTHS")"
+        # What the pack is doing, not just how full it is. A rate of zero against
+        # a good adapter is a worn pack, and the rate is the only place that shows.
+        # Written as if blocks rather than && chains: under errexit a false test
+        # as the last command in a branch takes the whole sample down with it.
+        if $CHARGE_RATE_SET; then
+            put wattpulse_charge_rate_pct_hour "$(bp_str "$CHARGE_RATE_BP")"
+        fi
+        if (( MINUTES_TO_FULL > 0 )); then
+            put wattpulse_minutes_to_full "$MINUTES_TO_FULL"
+        fi
+        if (( CAPACITY_LOST_MWH > 0 )); then
+            put wattpulse_capacity_lost_wh "$(jdec "$CAPACITY_LOST_MWH" 1000 1)"
+        fi
+        if $CHARGE_STALLED; then
+            put wattpulse_charge_stalled 1
+        fi
+        # Clocks and throttling, where the kernel exposes them. A capped clock
+        # behind a sag reading says the throttling is the cause of it.
+        if [[ -n $(wp_ctx_get cpufreq_cpu_max_freq_khz) ]]; then
+            put wattpulse_clock_max_mhz "$(( $(wp_ctx_get cpufreq_cpu_max_freq_khz) / 1000 ))"
+        fi
+        if [[ -n $(wp_ctx_get cpufreq_cpu_package_w) ]]; then
+            put wattpulse_package_power_w "$(wp_ctx_get cpufreq_cpu_package_w)"
+        fi
+        if [[ -n $(wp_ctx_get cpufreq_cpu_package_throttle_count) ]]; then
+            put wattpulse_throttle_count "$(wp_ctx_get cpufreq_cpu_package_throttle_count)"
+        fi
+        if [[ -n $(wp_ctx_get cpufreq_cpu_package_throttled_now) ]]; then
+            put wattpulse_throttled_now "$(wp_ctx_get cpufreq_cpu_package_throttled_now)"
+        fi
     fi
 
     wp_render_exposition WPV "wattpulse" "$event"

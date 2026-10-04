@@ -57,6 +57,28 @@ machine can read the command line of every other one. Give the file mode 0600.
 `WATTPULSE_SAG_INFO_PCT` is reported to dashboards and included in the dashboard, but it does not
 change the verdict. The verdict uses `WATTPULSE_SAG_WARN_PCT` and the capacity and floor rules.
 
+## Battery, and what the pack is doing
+
+A charge percentage says how full a pack is. It does not say whether the pack is filling, whether the
+charger can keep up with the machine, or what the wear has cost. Those are separate questions with
+separate fixes, so they are separate settings.
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `WATTPULSE_CHARGE_STALL_SAMPLES` | `3` | Consecutive samples with the charge state not moving before a stall is called. Only judged under load, because an idle machine trickles by design |
+| `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | `350` | Price of a replacement watt hour, in thousandths, so the default is 0.35 per watt hour. Set it to 0 to stop putting a money figure on the wear |
+| `WATTPULSE_PD_FLAP_MAX` | `4` | Voltage renegotiations on a USB source before the link is called unstable |
+
+The charge rate is read from `energy_now`, or `charge_now` on drivers that publish microamp hours,
+because it is an absolute amount and the reported percentage is too coarse to time anything with. A
+rate of zero is a measurement, not a missing one: `charge_rate_pct_hour` is `null` until two
+readings exist to compare, and `0.0` afterwards, because a rate of zero with a good adapter is the
+number that identifies a pack at the end of its life.
+
+A stall is only called when all three hold: the pack is charging, the machine is on mains, and a load
+test is running. Outside a load test a slow charge is normal and saying otherwise would cry wolf on
+every laptop at 20 percent battery.
+
 Nominal voltage is resolved in this order, and the choice is reported as `voltage_nominal_v` with a
 source in `--doctor`:
 
