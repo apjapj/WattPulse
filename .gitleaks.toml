@@ -3,8 +3,8 @@ title = "WattPulse gitleaks config"
 [extend]
 useDefault = true
 
-[allowlist]
-description = "Global allowlist for WattPulse"
-paths = [
-    '''tests?/.*''',
-]
+# No path allowlist here, deliberately. A path allowlist covering test/docs/examples/fixtures
+# is the most common way a real key survives a scan: a pattern like 'tests?/.*' skips every
+# path containing "test", which includes a genuine credential committed under tests/.
+# Suppress individual false positives instead -- a .gitleaksignore fingerprint, or an inline
+# pragma on the offending line.
