@@ -1,0 +1,122 @@
+# WattPulse configuration, v4.0.0
+#
+# Copy this file to one of the following locations, in search order:
+#   ./wattpulse.conf
+#   /path/to/WattPulse/wattpulse.conf
+#   ~/.config/wattpulse/config
+# or point at it explicitly with --config FILE.
+#
+# This file is shell and is sourced by the tool, so every key here is also a
+# plain environment variable. An environment variable always wins over a value
+# set here only when the key has not been given on the command line.
+#
+# Nothing here is required: WattPulse runs with no configuration at all.
+
+# --- Sampling ---------------------------------------------------------------
+# Seconds between readings. 1 to 3600.
+WATTPULSE_INTERVAL=2
+
+# Root of the power supply class. Only change this for tests, where it points
+# at a fixture tree instead of /sys/class/power_supply.
+WATTPULSE_SYSFS_ROOT=/sys/class/power_supply
+
+# --- Thresholds -------------------------------------------------------------
+# Load sag, as a percentage of the idle rail, at or above which the session is
+# called a brownout.
+WATTPULSE_SAG_WARN_PCT=15.0
+
+# Sag below this is treated as stable. Used by the dashboard and by dashboards
+# built on the JSON output.
+WATTPULSE_SAG_INFO_PCT=5.0
+
+# Critical floor, as a fraction of the nominal voltage, used when the driver
+# does not publish voltage_min. 0.90 puts the floor 10% below nominal.
+WATTPULSE_FLOOR_RATIO=0.90
+
+# Battery capacity below this percentage of the design capacity is reported as
+# a fault, because worn cells cause exactly the sag a bad adapter would.
+WATTPULSE_HEALTH_WARN_PCT=80
+
+# Force the nominal voltage, in volts, when auto detection picks the wrong
+# rail. Leave empty to let the driver decide. Known values: 12.6 for a 15 inch
+# MacBook Pro, 8.5 for a MacBook Air, 5.0 for a Raspberry Pi on USB-C.
+#WATTPULSE_NOMINAL_V=12.6
+
+# --- Journal event capture --------------------------------------------------
+# Words that select the kernel and firmware lines worth showing. It is a grep
+# extended regular expression.
+WATTPULSE_JOURNAL_FILTER='battery|acpi|power|under-voltage|voltage|backlight|thermal|throttl|over-current|overheat'
+
+# How journalctl is invoked. Unset means sudo for a non root user, because
+# reading the system journal normally needs it. Set it empty on a system where
+# your own user journal is already readable, which avoids a password prompt on
+# every session.
+#WATTPULSE_JOURNAL_SUDO=
+
+# Where captured events are kept for the summary. Truncated at session start.
+WATTPULSE_EVENT_LOG=/tmp/wattpulse_events.log
+
+# How many events to keep on the dashboard.
+WATTPULSE_TAIL_LINES=8
+
+# --- Sinks ------------------------------------------------------------------
+# Sinks to enable, in the same syntax as --plugins. Files in this directory's
+# plugins/ folder, then in ~/.config/wattpulse/plugins, then in WATTPULSE_PLUGIN_DIR.
+WATTPULSE_PLUGINS=""
+
+# Extra directory searched for sinks, searched before the bundled ones.
+#WATTPULSE_PLUGIN_DIR=~/.config/wattpulse/plugins
+
+# Seconds a sink may take before it is killed, so a hung endpoint cannot stall
+# the dashboard.
+WATTPULSE_PLUGIN_TIMEOUT=5
+
+# Sink stderr and non fatal errors, useful when a dashboard stops updating.
+WATTPULSE_PLUGIN_LOG=/tmp/wattpulse_plugins.log
+
+# Timeout for every sink that speaks HTTP.
+WATTPULSE_HTTP_TIMEOUT=10
+
+# Extra curl options, one per line, for proxies or self signed certificates.
+#WATTPULSE_CURL_OPTS='--insecure'
+
+# --- Sink credentials -------------------------------------------------------
+# Secrets belong in this file or in the environment, never on the command line,
+# because the command line is visible to every process on the machine. Keep this
+# file readable by you alone: chmod 600 wattpulse.conf
+
+# InfluxDB 2.x, for Grafana and dashboards.
+#WATTPULSE_INFLUXDB_URL=http://influx.local:8086
+#WATTPULSE_INFLUXDB_TOKEN=
+#WATTPULSE_INFLUXDB_ORG=wattpulse
+#WATTPULSE_INFLUXDB_BUCKET=wattpulse
+
+# Prometheus Pushgateway, the shortest path to a Grafana panel.
+#WATTPULSE_PUSHGATEWAY_URL=http://pushgateway.local:9091
+#WATTPULSE_PUSHGATEWAY_JOB=wattpulse
+
+# Home Assistant.
+#WATTPULSE_HOMEASSISTANT_URL=http://homeassistant.local:8123
+#WATTPULSE_HOMEASSISTANT_TOKEN=
+#WATTPULSE_HOMEASSISTANT_ENTITY=sensor.wattpulse
+
+# ntfy.sh notifications.
+#WATTPULSE_NTFY_TOPIC=wattpulse-alerts
+#WATTPULSE_NTFY_SERVER=https://ntfy.sh
+#WATTPULSE_NTFY_TOKEN=
+
+# Chat webhooks.
+#WATTPULSE_SLACK_WEBHOOK=
+#WATTPULSE_DISCORD_WEBHOOK=
+
+# MQTT.
+#WATTPULSE_MQTT_HOST=
+#WATTPULSE_MQTT_PORT=1883
+#WATTPULSE_MQTT_TOPIC=wattpulse/hostname
+
+# Healthchecks.io and Uptime Kuma push monitors.
+#WATTPULSE_HEALTHCHECKS_URL=
+#WATTPULSE_UPTIMEKUMA_URL=
+
+# Anything else: telegram, mail, a systemd unit, another script.
+#WATTPULSE_COMMAND=

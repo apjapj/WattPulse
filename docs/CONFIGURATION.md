@@ -1,0 +1,155 @@
+# Configuration
+
+Every setting is a plain environment variable. The config file is shell and is sourced by the tool,
+so the keys in the file and the names in the environment are the same strings. This document is the
+reference; [wattpulse.conf.example](../wattpulse.conf.example) is the same content in copyable form
+with the sink credentials included.
+
+## Where settings come from
+
+Lowest priority first:
+
+1. built in defaults
+2. the config file
+3. the environment
+4. the command line
+
+The config file is looked for in this order, and the first one that exists wins:
+
+1. `--config FILE`, if given
+2. `$WATTPULSE_CONFIG`
+3. `./wattpulse.conf`
+4. the `wattpulse.conf` next to `wattpulse.sh`
+5. `~/.config/wattpulse/config`
+
+The environment outranks the file. The tool snapshots the environment before it applies any default,
+so a value exported by a systemd unit or a shell profile is never overwritten by the file. Values
+from the command line outrank both.
+
+Keep credentials in the file or the environment, never on the command line: every process on the
+machine can read the command line of every other one. Give the file mode 0600.
+
+## Sampling
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `WATTPULSE_INTERVAL` | `2` | Seconds between readings. 1 to 3600 |
+| `WATTPULSE_SYSFS_ROOT` | `/sys/class/power_supply` | Where supplies are discovered. Point it at a fixture tree to test |
+| `WATTPULSE_TAIL_LINES` | `8` | Events kept on the dashboard, also capped by terminal height |
+
+## Thresholds
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `WATTPULSE_SAG_WARN_PCT` | `15.0` | Load sag at or above this is a brownout |
+| `WATTPULSE_SAG_INFO_PCT` | `5.0` | Sag below this is considered stable |
+| `WATTPULSE_FLOOR_RATIO` | `0.90` | Critical floor as a fraction of nominal, so the default floor sits 10% below nominal |
+| `WATTPULSE_NOMINAL_V` | auto | Force the nominal voltage in volts. Empty means ask the driver |
+| `WATTPULSE_HEALTH_WARN_PCT` | `80` | Capacity below this percentage of design is a fault |
+
+`WATTPULSE_SAG_INFO_PCT` is reported to dashboards and included in the dashboard, but it does not
+change the verdict. The verdict uses `WATTPULSE_SAG_WARN_PCT` and the capacity and floor rules.
+
+Nominal voltage is resolved in this order, and the choice is reported as `voltage_nominal_v` with a
+source in `--doctor`:
+
+1. `WATTPULSE_NOMINAL_V`
+2. the selected supply's `voltage_max_design`, `voltage_max`, then `voltage_min_design`
+3. the first other supply's `voltage_max`, then `voltage_now`
+4. nothing, in which case the floor rule is disabled and only relative sag applies
+
+Known nominal values: 12.6V for a 15 inch MacBook Pro, 11.9V for a 13 inch MacBook Pro, 8.5V for a
+MacBook Air, 5.0V for a Raspberry Pi on USB-C.
+
+## Journal events
+
+| Key | Default |
+| :--- | :--- |
+| `WATTPULSE_JOURNAL_FILTER` | `battery\|acpi\|power\|under-voltage\|voltage\|backlight\|thermal\|throttl\|over-current\|overheat` |
+| `WATTPULSE_EVENT_LOG` | `/tmp/wattpulse_events.log` |
+| `WATTPULSE_JOURNAL_SUDO` | `sudo` for a non root user | Set it empty when your own user journal is readable without elevation |
+
+Reading the system journal normally needs elevation, so WattPulse runs `sudo -v` once at the start of
+a session when it is not already root. On a system where your own user journal is readable without it,
+set `WATTPULSE_JOURNAL_SUDO=` (empty) to skip the password prompt entirely. If elevation is not
+available, event capture is disabled with a warning and the voltage analysis still runs.
+
+The filter is a grep extended regular expression applied to `journalctl -f`. WattPulse follows the
+journal as a single process and writes matching lines to `WATTPULSE_EVENT_LOG`, which is truncated at
+the start of every session. Pass `--no-journal` to skip the journal entirely, for example on a machine
+where `sudo` is not available. Voltage analysis does not depend on the journal.
+
+Alerts are not rate limited by a setting: `threshold_breach`, `fault` and `recovered` each fire at most
+once per session, so a flapping cable cannot flood a notification channel.
+
+Lines are grouped into categories by content: `undervoltage`, `connection`, `throttling`, `thermal`,
+`acpi`, `battery`, `power` and `other`. The counts appear in the summary and in the payload as
+`ev_*` fields. Only `connection` and `undervoltage` categories affect the verdict, because those are
+the two that indicate the hardware rather than the operating system.
+
+## Idle dimming
+
+WattPulse suspends OS idle dimming for the duration of a session, because a screen dimming on its own
+would otherwise be logged as a power event and poison the diagnosis. It restores every setting it
+changed on every exit path.
+
+| Setting | What happens |
+| :--- | :--- |
+| MATE | `org.mate.power-manager idle-dim-ac` is read, set to false, then restored |
+| X11 | the screen saver timeout is read with `xset q`, disabled, then restored |
+
+Pass `--no-dim` to leave the desktop settings alone, for example on a shared machine where the
+screensaver should keep working while a session runs.
+
+## Sinks
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `WATTPULSE_PLUGINS` | empty | Space or comma separated sink names, same syntax as `--plugins` |
+| `WATTPULSE_PLUGIN_DIR` | empty | Searched before the bundled `plugins/` directory |
+| `WATTPULSE_PLUGIN_TIMEOUT` | `5` | Seconds before a sink is killed |
+| `WATTPULSE_PLUGIN_LOG` | `/tmp/wattpulse_plugins.log` | Sink stderr and failures, truncated per session |
+| `WATTPULSE_HTTP_TIMEOUT` | `10` | Timeout for sinks that speak HTTP |
+| `WATTPULSE_CURL_OPTS` | empty | One curl option per line, applied to every HTTP sink |
+
+Sink credentials are listed per sink in [PLUGINS.md](PLUGINS.md) and in
+[wattpulse.conf.example](../wattpulse.conf.example).
+
+## Output
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
+| `NO_COLOR` | unset | Disables colour when set to anything, including the empty string |
+| `LOG_FILE` | generated | Name for the `-l` text log, `wattpulse_YYYYmmdd_HHMMSS.log` by default |
+
+Colour is never used when stdout is not a terminal, so logs and CI output stay plain. When stdout is
+not a terminal and the dashboard is enabled, each sample is written as one log line instead.
+
+## Exit codes
+
+| Code | Meaning |
+| :--- | :--- |
+| 0 | Healthy |
+| 1 | Fault: brownout, critical floor breach, or degraded capacity |
+| 2 | Intermittent connection or handshake |
+| 3 | Usage error, invalid configuration, or no data captured |
+
+The code follows the verdict even after Ctrl-C. Note that this means a session interrupted by hand
+still reports the fault it had found, which is what a scheduled check wants.
+
+## Validating a configuration
+
+```bash
+./wattpulse.sh --doctor
+```
+
+This reports which config file was loaded, which supplies and attributes were found, the resolved
+nominal voltage and floor, which tools are installed, every sink with its event subscription and
+whether it is configured. Nothing is changed and nothing is sampled.
+
+```bash
+./wattpulse.sh --selftest
+```
+
+This exercises the arithmetic, the JSON assembly and the verdict rules without touching hardware.
+Both are safe to run on a production machine.

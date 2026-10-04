@@ -1,6 +1,10 @@
 # WattPulse logs
 wattpulse_*.log
+wattpulse_*.json
+
+# Runtime artefacts
 /tmp/wattpulse_events.log
+/tmp/wattpulse_plugins.log
 
 # Git
 .git/
@@ -8,3 +12,11 @@ wattpulse_*.log
 # OS specific
 .DS_Store
 Thumbs.db
+
+# Local environment
+.venv/
+venv/
+.env
+
+# Local configuration and secrets, the example file is tracked
+wattpulse.conf

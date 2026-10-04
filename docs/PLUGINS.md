@@ -1,0 +1,199 @@
+# Writing a WattPulse sink
+
+A sink is any executable that WattPulse can call with an event and a JSON payload. The bundled
+sinks in `plugins/` are ordinary scripts and double as worked examples, so the fastest way to write
+one is to copy the closest of them and change the last ten lines.
+
+## The contract
+
+```
+sink <event> <payload-path>     the payload JSON is on stdin and at <payload-path>
+sink --describe                 print the space separated events it wants
+sink --check                    exit 0 when configured, 78 when it is not
+```
+
+- `--describe` is called once per session. Its first line is read as a list of event names, or `*`
+  for every event. A sink that never prints anything is treated as wanting `session_start` and
+  `session_end`.
+- The payload path and stdin hold the same bytes. Read whichever is convenient; stdin is friendlier
+  for pipes.
+- A sink is killed after `WATTPULSE_PLUGIN_TIMEOUT` seconds (5 by default) so a hung endpoint cannot
+  stall the dashboard.
+- Sink stderr, and the output of a misconfigured or failing sink, is appended to
+  `WATTPULSE_PLUGIN_LOG` (`/tmp/wattpulse_plugins.log`).
+
+### Events
+
+| Event | When it fires |
+| :--- | :--- |
+| `session_start` | Once, before the first sample |
+| `sample` | Every interval, but only if a sink subscribes to it |
+| `threshold_breach` | Voltage crossed below the critical floor |
+| `fault` | A power state change was logged with stable voltage |
+| `recovered` | Voltage came back above the critical floor |
+| `session_end` | Once, during teardown, after the summary |
+
+Alerts (`threshold_breach`, `fault`, `recovered`) fire at most once per kind per session. `sample` is
+opt-in because it is the only high frequency event, and a sink that wants it should usually be
+configurable: `--samples` style settings such as `WATTPULSE_NTFY_SAMPLES=1` are how the bundled sinks
+expose that choice.
+
+### Exit codes
+
+| Code | Meaning | WattPulse counts it as |
+| :--- | :--- | :--- |
+| 0 | Delivered | nothing |
+| 69 | Missing dependency (`EX_UNAVAILABLE`) | skipped |
+| 78 | Not configured (`EX_CONFIG`) | skipped |
+| other | Failed | an error, reported in the summary |
+
+Exiting 78 is the polite way to say "I have nothing configured, that is not a failure". A sink
+enabled without its credentials then produces one explanatory line in the sink log instead of a
+false alarm.
+
+## Payload
+
+The payload is deliberately flat, so a sink can read a field with `sed` and needs no JSON parser at
+all. Numeric fields are real JSON numbers, `health_pct` and `cycles` are `null` when the driver does
+not publish them.
+
+```
+schema            "wattpulse/4"
+event             sample | session_start | threshold_breach | fault | recovered | session_end
+ts                UTC timestamp, ISO 8601
+epoch             UTC timestamp, seconds since the epoch
+host              hostname
+version           WattPulse version
+verdict           HEALTHY | INTERMITTENT | BROWNOUT | UNKNOWN
+verdict_exit      0, 1, 2 or 3
+verdict_reason    one sentence of plain text
+verdict_cause     floor | capacity | sag | connection, empty when healthy
+duration_s        seconds since the session started
+supply            sysfs supply name, or the upower device
+source            sysfs | upower
+state             discharging, charging, full, not charging, unknown
+on_ac             true | false
+voltage_v         latest reading
+voltage_min_v     lowest seen this session
+voltage_max_v     highest seen this session
+voltage_nominal_v nominal rail, and where it came from
+voltage_floor_v   critical floor in force
+floor_breach      true while below the floor
+charge_pct        latest charge, null on a mains only machine
+charge_min_pct    lowest charge seen
+charge_max_pct    highest charge seen
+current_a         latest current
+power_w           voltage times current, or power_now
+health_pct        full charge as a percentage of design capacity
+cycles            cycle count where published
+sag_pct           overall drop relative to the session maximum
+sag_loaded_pct    drop from the idle rail to the lowest under load reading
+sag_idle_pct      drop across idle samples only
+samples           total readings
+samples_idle      readings taken without a load test
+samples_load      readings taken while the load test ran
+stressed          true while the load test is running
+events_total      kernel events captured
+ev_*              counts per event category
+```
+
+## Where sinks are searched
+
+1. `--plugin-dir DIR`, if given
+2. `plugins/` next to `wattpulse.sh`
+3. `~/.config/wattpulse/plugins`
+
+An earlier match wins. A file may be named `name` or `name.sh`, and must be executable. Because
+`--plugin-dir` is searched first, you can shadow a bundled sink with your own version without
+touching the repository.
+
+## Shared helpers
+
+Source `lib/common.sh` to get the common parts. It is a library, not a sink.
+
+| Helper | Purpose |
+| :--- | :--- |
+| `wp_require VAR...` | Exit 78 naming every unset variable |
+| `wp_need_cmd CMD...` | Exit 69 when a command is not installed |
+| `wp_field FILE KEY` | Read one flat JSON value, no jq needed |
+| `wp_summary_line FILE` | One line of human text for chat sinks |
+| `wp_severity_title EVENT` | Title text for an event |
+| `wp_tags_from_verdict VERDICT` | Emoji tag for ntfy and friends |
+| `wp_post_json URL FILE [AUTH] [curl args...]` | POST the payload as JSON |
+| `wp_get URL [curl args...]` | GET, for ping style sinks |
+| `wp_json_escape STRING` | Escape a string for a JSON body |
+
+`WATTPULSE_CURL_OPTS` is applied to every request, one option per line, for proxies and self signed
+certificates.
+
+## A minimal sink
+
+```bash
+#!/usr/bin/env bash
+# WattPulse sink: post a one line summary to a chat webhook.
+set -uo pipefail
+. "$(dirname -- "${BASH_SOURCE[0]}")/../lib/common.sh"
+
+case "${1:-}" in
+    --describe) printf 'session_start threshold_breach fault recovered session_end\n'; exit 0 ;;
+    --check) wp_require MY_CHAT_URL ;;
+esac
+
+wp_require MY_CHAT_URL
+payload=${2:?payload path missing}
+
+body=$(printf '{"text":"%s"}' "$(wp_json_escape "$(wp_summary_line "$payload")")")
+tmp=$(mktemp) || wp_die "cannot create a temporary file"
+trap 'rm -f "$tmp"' EXIT
+printf '%s' "$body" > "$tmp"
+
+wp_post_json "$MY_CHAT_URL" "$tmp"
+```
+
+Test it without hardware:
+
+```bash
+mkdir -p /tmp/sinks
+cp mysink /tmp/sinks/ && chmod +x /tmp/sinks/mysink
+MY_CHAT_URL=https://example.invalid/hook \
+  ./wattpulse.sh --once --plugin-dir /tmp/sinks --plugins mysink
+```
+
+## Running it as a service
+
+WattPulse is a foreground tool and exits with a verdict, which suits a timer or a monitoring check.
+For a long lived push into a time series database:
+
+```ini
+# /etc/systemd/system/wattpulse.service
+[Unit]
+Description=WattPulse power monitor
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wattpulse.sh --quiet --jsonl /var/log/wattpulse.jsonl --plugins influxdb
+Environment=WATTPULSE_INTERVAL=5
+Restart=on-failure
+RestartSec=30
+NoNewPrivileges=true
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Keep credentials in `EnvironmentFile=/etc/wattpulse.conf` with mode 0600, not in the unit file, which
+is world readable.
+
+For a verdict that a monitoring system can act on, a timer is the better shape, because a brownout
+that happens while nobody is looking is exactly the case you want on a dashboard:
+
+```ini
+# /etc/systemd/system/wattpulse-check.service
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/wattpulse.sh -s -t 120 --plugins healthchecks
+```
+
+The `healthchecks` sink pings `/start` at the beginning and the success or failure URL at the end, so
+the check fails when the supply browns out under load.

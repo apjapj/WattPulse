@@ -1,108 +1,283 @@
-WattPulse ⚡
+# WattPulse
 
-WattPulse is an intelligent, universal Linux power diagnostic utility. It bridges the gap between simple battery monitoring and professional electrical troubleshooting, designed specifically to identify the "ghosts in the machine" that haunt portable hardware.
+WattPulse is an intelligent, universal Linux power diagnostic utility. It bridges the gap between simple
+battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
+dashboards and alerting systems you already run.
 
-📜 Historical Origins
+Current version: **v4.0.0**
 
-WattPulse was born out of necessity rather than surplus. The software was created because its author, not being a millionaire, frequently relied on used or budget power supplies sourced from secondary markets.
+## Historical origins
 
-While these "bargain" adapters often work, they frequently exhibit erratic behaviors—random screen dimming, unexpected CPU throttling, or rhythmic power-cycling. WattPulse provides the transparency needed to trust your budget gear and ensure your "cheap" supply isn't actually a liability to your logic board.
+WattPulse was born out of necessity rather than surplus. The software was created because its author, not
+being a millionaire, frequently relied on used or budget power supplies sourced from secondary markets.
 
-🌟 Key Features
+While these "bargain" adapters often work, they frequently exhibit erratic behavior: random screen
+dimming, unexpected CPU throttling, or rhythmic power cycling. WattPulse provides the transparency needed
+to trust your budget gear and make sure your "cheap" supply is not a liability to your logic board.
 
-1. Relative Voltage Sag Analysis
+## What v4 adds over v3
 
-WattPulse calculates the percentage drop in voltage under load.
+v3 could tell you that something looked wrong. v4 tells you what is wrong, says how sure it is, tells your
+monitoring stack, and cleans up after itself on the way out.
 
-    Sag > 15%: Indicates a "Brownout." Your power adapter or battery cells lack the capacity to maintain pressure under load.
+- **Load isolated sag.** Idle samples and samples taken under load are tracked separately, so a rail that
+  only collapses when the CPU is busy is no longer confused with one that is simply low.
+- **Battery capacity.** Full charge measured against the design capacity, with a cycle count where the
+  driver exposes one. Worn cells produce exactly the sag that a bad adapter would produce, so the tool no
+  longer blames the adapter.
+- **An absolute critical floor**, taken from `voltage_min` when the driver publishes one (USB-C PD sources
+  do) and otherwise derived as a configurable ratio of nominal.
+- **A verdict engine.** Every session ends with `HEALTHY`, `INTERMITTENT` or `BROWNOUT`, and an exit code
+  that a monitoring check can act on.
+- **Sinks for external systems.** InfluxDB, Prometheus Pushgateway, Home Assistant, MQTT, ntfy, Slack,
+  Discord, Healthchecks.io, Uptime Kuma, a generic webhook, and any command you like.
+- **Machine readable output.** One JSON reading with `--once`, a JSONL stream with `--jsonl`, a JSON report
+  with `--report`, and plain log lines when stdout is not a terminal.
+- **It stops what it starts.** The load test, the journal follower and the screen saver changes are all
+  undone on every exit path, including `SIGHUP`, `SIGTERM` and errors.
+- **No `bc`.** Sampling is pure bash integer arithmetic on micro-units, so a tick forks nothing and cannot
+  silently turn a fault into a healthy verdict when a package is missing.
+- **`--doctor` and `--selftest`** for first run checks and CI.
 
-    Sag < 5%: If power disconnects occur despite stable voltage, the issue is physical (data-pin handshake, dirty ports, or cable internal fractures).
+## Diagnostic model
 
-2. Intelligent OS Automation
+1. **Voltage sag.** The drop under load relative to the idle rail. Sag at or above
+   `WATTPULSE_SAG_WARN_PCT` (15% by default) is a brownout: the adapter or the cells cannot hold their
+   voltage under load.
+2. **Connection events.** When sag stays low but the kernel logs power state changes while all OS idle
+   dimming is suspended, the fault is physical: dirty or bent connector pins, a cracked cable, or a
+   failing DC port.
+3. **Capacity.** Measured full charge against design capacity below `WATTPULSE_HEALTH_WARN_PCT` (80%)
+   points at the cells rather than the adapter.
+4. **Critical floor.** Voltage under the absolute floor of the rail is a fault regardless of percentage,
+   which is what the Raspberry Pi under-voltage detector reports.
 
-To prevent "False Positive" logs caused by your computer's screen saver or idle-dimming settings, WattPulse automatically detects and suspends:
+## Installation
 
-    X11 Screen Savers (via xset)
+Prerequisites: `bash` 4.4 or newer. `bc` is no longer needed. Optional pieces are used when present:
+`upower` as a fallback reader, `stress-ng` for the load test, `curl` and `jq` for the sinks, `xset` and
+`gsettings` for idle dimming, `mosquitto_pub` for MQTT.
 
-    MATE Power Manager idle-dimming (via gsettings)
+Ubuntu, Linux Mint, Debian:
 
-    Note: All original user settings are captured and restored automatically upon exit.
-
-3. Precision Timed Runs
-
-Perform "Hands-Off" diagnostics with the -t flag. The script provides a live countdown on the dashboard and auto-exits to a diagnostic summary once the timer hits zero.
-
-🛠 Installation
-
-Prerequisites
-
-Requires upower, bc, and x11-xserver-utils. For stress testing, stress-ng is recommended.
-
-Ubuntu / Linux Mint / Debian:
 ```bash
-sudo apt update && sudo apt install upower bc stress-ng x11-xserver-utils
+sudo apt update && sudo apt install upower stress-ng curl x11-xserver-utils
 ```
 
 Fedora:
+
 ```bash
-sudo dnf install upower bc stress-ng xorg-x11-server-utils
+sudo dnf install upower stress-ng curl xorg-x11-server-utils
 ```
 
-⌨️ Usage
+Then clone and run:
 
-Standard Dashboard
+```bash
+git clone https://forgejo.example/apjapj/WattPulse.git
+cd WattPulse
+./wattpulse.sh --doctor
+```
 
-Live monitoring of voltage, charge, and power states.
+## Usage
+
+Live dashboard:
+
 ```bash
 ./wattpulse.sh
 ```
 
-Timed Stress Test (The "Clean-Room" Test)
+Hands-off timed diagnostic with a load test (the "clean room" test):
 
-Triggers a CPU stress test for 60 seconds and auto-exits to a diagnostic summary.
 ```bash
 ./wattpulse.sh -s -t 60
 ```
 
-Options
+One reading as JSON, for cron or a health check:
 
-    -h, --help: Extended help menu with hardware reference tables.
+```bash
+./wattpulse.sh --once
+```
 
-    -v, --version: Show current version.
+Headless, one JSON object per sample, forever, with sag pushed to InfluxDB:
 
-    -l, --log-file: Export session logs to a timestamped file.
+```bash
+./wattpulse.sh --quiet --jsonl /var/log/wattpulse.jsonl --plugins influxdb
+```
 
-📖 Diagnostic Reference
+### Options
 
-Voltage "Floor" Table
+| Option | Meaning |
+| :--- | :--- |
+| `-h, --help` | Help menu with the voltage reference table and exit codes |
+| `-v, --version` | Print the version |
+| `-c, --config FILE` | Load settings from FILE |
+| `-i, --interval SEC` | Sampling interval, 1 to 3600 seconds (default 2) |
+| `-t, --timer SEC` | Run for SEC seconds then print the summary. 0 runs until interrupted |
+| `-s, --stress` | Run a CPU load test during the session |
+| `--stress-secs SEC` | Load test duration (default 30) |
+| `--once` | Take a single reading, print JSON, exit |
+| `--no-journal` | Do not follow the system journal |
+| `--no-dim` | Do not suspend OS idle dimming or blanking |
+| `-l, --log-file` | Save a timestamped text log of the session |
+| `-o, --report FILE` | Write a JSON report at the end ("-" for stdout) |
+| `--jsonl FILE` | Stream one JSON object per sample ("-" for stdout) |
+| `--quiet` | Log lines only, no dashboard |
+| `--no-color` | Disable ANSI colour (also honours `NO_COLOR`) |
+| `--plugins "A B"` | Enable sinks by name |
+| `--plugin-dir DIR` | Extra directory searched for sinks |
+| `--no-plugins` | Ignore sinks from the config file and the environment |
+| `--list-plugins` | List sinks with their event subscriptions and readiness |
+| `--doctor` | Report hardware, tools, config and sink status |
+| `--selftest` | Run internal arithmetic and parsing checks |
 
-If your voltage drops below these levels during a stress test, your adapter or battery is likely failing.
+### Exit codes
 
-| Model | Healthy Range | Critical Floor | Recommended |
+| Code | Meaning |
+| :--- | :--- |
+| 0 | Healthy, no fault detected |
+| 1 | Fault: brownout, critical floor breach, or degraded capacity |
+| 2 | Intermittent connection or handshake, with stable voltage |
+| 3 | Usage error, invalid configuration, or no data captured |
+
+The exit code reflects the verdict even when the session ends with Ctrl-C, so a scheduled check does not
+need to parse the summary.
+
+## Monitoring integrations
+
+Sinks live in `plugins/` and are enabled by name:
+
+```bash
+./wattpulse.sh -s -t 120 --plugins influxdb ntfy
+```
+
+| Sink | Sends to | Required settings |
+| :--- | :--- | :--- |
+| `influxdb` | InfluxDB 2.x, line protocol, for Grafana and friends | `WATTPULSE_INFLUXDB_URL`, `WATTPULSE_INFLUXDB_TOKEN` |
+| `pushgateway` | Prometheus Pushgateway, the shortest path to a Grafana panel | `WATTPULSE_PUSHGATEWAY_URL` |
+| `homeassistant` | Home Assistant state API, usable as a binary sensor | `WATTPULSE_HOMEASSISTANT_URL`, `WATTPULSE_HOMEASSISTANT_TOKEN` |
+| `ntfy` | ntfy.sh or your own ntfy server | `WATTPULSE_NTFY_TOPIC` |
+| `slack`, `discord` | Chat notifications on a fault | `WATTPULSE_SLACK_WEBHOOK` or `WATTPULSE_DISCORD_WEBHOOK` |
+| `mqtt` | Any MQTT broker, three topics per event | `WATTPULSE_MQTT_HOST` |
+| `healthchecks` | Healthchecks.io ping, for uptime history | `WATTPULSE_HEALTHCHECKS_URL` |
+| `uptime-kuma` | Uptime Kuma push monitor | `WATTPULSE_UPTIMEKUMA_URL` |
+| `webhook` | Any HTTP endpoint, payload verbatim | `WATTPULSE_WEBHOOK_URL` |
+| `command` | Anything you can run from a shell | `WATTPULSE_COMMAND` |
+
+Copy `wattpulse.conf.example` to `wattpulse.conf`, keep credentials there rather than on the command line
+(the command line is visible to every process), and set `chmod 600 wattpulse.conf`.
+
+A minimal Grafana setup: run the Pushgateway sink, then graph `wattpulse_sag_loaded_pct`,
+`wattpulse_voltage_v` and `wattpulse_health_pct`. Full details on every sink, and how to write your own,
+are in [docs/PLUGINS.md](docs/PLUGINS.md).
+
+### JSON fields
+
+Every sink, `--jsonl` line and `--report` file share one flat payload:
+
+```
+schema, event, ts, epoch, host, version, verdict, verdict_exit, verdict_reason, verdict_cause,
+duration_s,
+supply, source, state, on_ac, voltage_v, voltage_min_v, voltage_max_v, voltage_nominal_v,
+voltage_floor_v, floor_breach, charge_pct, charge_min_pct, charge_max_pct, current_a, power_w,
+health_pct, cycles, sag_pct, sag_loaded_pct, sag_idle_pct, samples, samples_idle, samples_load,
+stressed, events_total, ev_undervoltage, ev_connection, ev_acpi, ev_throttling, ev_thermal,
+ev_power, ev_battery, ev_other
+```
+
+Events are `session_start`, `sample`, `threshold_breach`, `fault`, `recovered` and `session_end`.
+
+## Configuration
+
+Settings are read from, in order of increasing priority: built in defaults, the config file, the
+environment, the command line. The config file is shell, so every key is also an environment variable.
+The file is looked for at `./wattpulse.conf`, then the script directory, then
+`~/.config/wattpulse/config`.
+
+Common keys, all documented with comments in [wattpulse.conf.example](wattpulse.conf.example):
+
+| Key | Default | Purpose |
+| :--- | :--- | :--- |
+| `WATTPULSE_INTERVAL` | 2 | Seconds between readings |
+| `WATTPULSE_SAG_WARN_PCT` | 15.0 | Load sag treated as a brownout |
+| `WATTPULSE_SAG_INFO_PCT` | 5.0 | Sag considered stable |
+| `WATTPULSE_FLOOR_RATIO` | 0.90 | Critical floor as a fraction of nominal |
+| `WATTPULSE_NOMINAL_V` | auto | Force the nominal voltage, in volts |
+| `WATTPULSE_HEALTH_WARN_PCT` | 80 | Capacity below this is a fault |
+| `WATTPULSE_JOURNAL_FILTER` | see example | Words that select kernel power events |
+| `WATTPULSE_PLUGINS` | empty | Sinks to enable |
+| `WATTPULSE_PLUGIN_TIMEOUT` | 5 | Seconds a sink may take before it is killed |
+| `WATTPULSE_PLUGIN_LOG` | `/tmp/wattpulse_plugins.log` | Sink stderr and errors |
+
+Full reference: [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+
+## Reference tables
+
+### Voltage floor
+
+| Model | Healthy range | Critical floor | Recommended |
 | :--- | :--- | :--- | :--- |
-| MBP 15" (2015) | 12.0V - 12.6V | ~10.8V | 85W MagSafe 2 |
-| MBP 13" (2015) | 11.5V - 12.1V | ~10.5V | 60W MagSafe 2 |
-| MBA 13" (2015) | 8.0V - 8.6V | ~7.2V | 45W MagSafe 2 |
-| Raspberry Pi (All) | 4.75V - 5.25V | ~4.63V | 2.5A - 3.0A USB |
+| MBP 15" (2015) | 12.0V to 12.6V | 10.8V | 85W MagSafe 2 |
+| MBP 13" (2015) | 11.5V to 12.1V | 10.5V | 60W MagSafe 2 |
+| MBA 13" (2015) | 8.0V to 8.6V | 7.2V | 45W MagSafe 2 |
+| Raspberry Pi 4 and 5 | 5.0V | 4.63V | 3.0A USB-C PD |
 
-🍓 Raspberry Pi Specific Diagnostics
+On a Pi, power problems are usually about quality rather than quantity:
 
-On Raspberry Pi systems, power issues are usually about "quality" rather than "quantity."
+- **Under-voltage** is triggered below 4.63V. WattPulse counts those kernel events in the summary.
+- **The cable trap:** low quality USB cables have high resistance. A 3A brick is useless if a thin cable
+  causes a large sag under load.
+- **Peripheral load:** if adding a USB drive makes the minimum voltage sag by more than 0.2V, the supply is
+  insufficient for the current configuration.
 
-    Under-voltage: Triggered if voltage drops below 4.63V. WattPulse will flag these kernel events in the summary.
+### Sensors
 
-    The Cable Trap: Low-quality USB cables have high resistance. A 3A brick is useless if a thin cable causes a massive Voltage Sag under load.
+Readings come from sysfs, which costs one `read()` per attribute and cannot block on D-Bus. When a driver
+publishes nothing in sysfs, `upower` is used instead, which is what makes this work on a T2 Mac running
+Linux. Attributes used, in order of preference:
 
-    Peripheral Load: If adding a USB drive causes your "Max Voltage" to sag more than 0.2V, your PSU is insufficient for your current HAT/USB configuration.
+| Reading | sysfs attributes |
+| :--- | :--- |
+| Voltage | `voltage_now` |
+| Charge | `capacity` |
+| Current | `current_now`, else `power_now` |
+| Power | `voltage_now` times `current_now` |
+| Capacity health | `energy_full` over `energy_full_design`, else `charge_full` over `charge_full_design` |
+| Nominal voltage | `voltage_max_design`, `voltage_max`, `voltage_min_design` |
+| Critical floor | `voltage_min`, else `WATTPULSE_FLOOR_RATIO` of nominal |
+| Mains presence | `online` on any non-battery supply |
+| Cycles | `cycle_count` |
 
-💡 Hardware Troubleshooting
+Any attribute missing from a sysfs file is looked up in that supply's `uevent`, which is what drivers
+such as the USB-C PD source on a Pi 4 or 5 use.
 
-If WattPulse identifies an Intermittent Connection:
+## Hardware troubleshooting
 
-    The Toothpick Trick: Magnetic ports (like MagSafe) attract metallic dust. Use a wooden toothpick to clean the corners of the port.
+If WattPulse reports an intermittent connection:
 
-    Pin Inspection: Ensure all gold pins on the charger spring back freely. Blackened pins indicate carbon buildup (arcing) and should be cleaned with 90% Isopropyl alcohol.
+- **The toothpick trick:** magnetic ports such as MagSafe attract metallic dust. Clean the corners of the
+  port with a wooden toothpick.
+- **Pin inspection:** every gold pin on the charger should spring back freely. Blackened pins mean carbon
+  from arcing, and should be cleaned with 90% isopropyl alcohol.
 
-⚖️ License
+If WattPulse reports a brownout:
 
-MIT License - Developed to keep Linux systems (and their budget power supplies) electrically sound.
+- Test with a known good adapter before suspecting the board.
+- Compare `health_pct` with the design capacity. Below 80% the cells are part of the problem.
+- For a Pi, move to a shorter or thicker cable and a 3A supply before anything else.
+
+## Development
+
+```bash
+make test          # ./tests/run-tests.sh, no hardware and no root needed
+make lint          # shellcheck over the tool, the sinks and the tests
+make check         # lint then test
+./wattpulse.sh --selftest
+```
+
+Tests run against the fixture trees in `tests/fixtures` by pointing `WATTPULSE_SYSFS_ROOT` at them, so a
+MacBook fixture, a Pi fixture, a mains only desktop and a sag scenario all run on any machine. The suite
+also checks that the version in the script header, `CHANGELOG.md` and this README always agree.
+
+## License
+
+MIT License. Developed to keep Linux systems, and their budget power supplies, electrically sound.

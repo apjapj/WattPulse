@@ -1,4 +1,4 @@
-# Secrets scan — gitleaks plus detect-secrets, over the whole history.
+# Secrets scan: gitleaks plus detect-secrets, over the whole history.
 #
 # Deliberately `gitleaks git`, i.e. history rather than `--no-git` (working tree). A secret
 # committed and later deleted passes a working-tree scan; that is the common way a real leak

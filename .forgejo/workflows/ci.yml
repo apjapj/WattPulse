@@ -1,0 +1,85 @@
+# Lint and test gate for WattPulse.
+#
+# shellcheck runs at severity=warning, not style: the tool is a dashboard that redraws in place, and
+# SC2034 (unused variable) plus SC2181 style style-notes produce more noise than signal in a script
+# whose state lives in globals. Anything below warning is still worth fixing when convenient.
+#
+# The test suite needs no hardware and no root: it points WATTPULSE_SYSFS_ROOT at the fixture trees in
+# tests/fixtures, so a MacBook, a Raspberry Pi on USB-C and a mains only desktop are all exercised on
+# any runner. Tests that need an optional tool (stress-ng, jq) skip themselves rather than fail.
+#
+# runs-on is `ubuntu-latest` for the same reason as in the secret scan workflow: it is the only label
+# the runner registered from this host advertises.
+name: lint and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: shellcheck
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install shellcheck
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends shellcheck
+          shellcheck --version
+
+      - name: Run shellcheck
+        run: make lint
+
+      - name: Bash syntax check
+        run: |
+          set -euo pipefail
+          # shellcheck skips files it cannot classify, and a sink with no shebang would be one of
+          # them, so every script is parsed explicitly as well.
+          for f in wattpulse.sh lib/common.sh tests/run-tests.sh plugins/*.sh; do
+            bash -n "$f"
+            echo "parsed $f"
+          done
+
+  test:
+    name: tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Install test dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends jq bc stress-ng
+          jq --version
+
+      - name: Selftest
+        run: ./wattpulse.sh --selftest
+
+      - name: Test suite
+        run: ./tests/run-tests.sh
+
+      - name: Doctor on a machine with no battery
+        # A runner has no power supply at all. This is the case that used to print a minimum voltage
+        # of 999V, so it must stay a clean, explained exit code 3.
+        run: |
+          set -uo pipefail
+          ./wattpulse.sh --doctor
+          set +e
+          ./wattpulse.sh --once > /tmp/once.json 2> /tmp/once.err
+          rc=$?
+          set -e
+          echo "exit code with no supply: $rc"
+          cat /tmp/once.err
+          [ "$rc" -eq 3 ]
