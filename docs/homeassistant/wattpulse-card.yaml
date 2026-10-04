@@ -1,0 +1,40 @@
+# WattPulse Lovelace card.
+#
+# Assumes the mqtt sink with discovery enabled, which is what
+# `wattpulse.sh --plugins mqtt` publishes. Every entity below comes from the
+# retained <topic>/state message, so there is no YAML polling anywhere.
+#
+# To use it, replace wattpulse_host below with the suffix Home Assistant gave the
+# device, which is the first part of the unique ids. The quickest way to see it is
+# the Developer Tools -> States view.
+
+type: vertical-stack
+title: Power
+cards:
+  - type: entities
+    title: Supply
+    show_header_toggle: false
+    entities:
+      - entity: sensor.wattpulse_host_verdict
+        name: Verdict
+      - entity: sensor.wattpulse_host_voltage
+        name: Voltage
+      - entity: sensor.wattpulse_host_sag_loaded
+        name: Sag under load
+      - entity: sensor.wattpulse_host_health
+        name: Battery capacity
+      - entity: sensor.wattpulse_host_adapter
+        name: Adapter rating
+      - entity: sensor.wattpulse_host_events
+        name: Power events
+
+  - type: entities
+    title: Trend
+    show_header_toggle: false
+    entities:
+      - entity: sensor.wattpulse_host_voltage
+        type: history-graph
+        hours_to_show: 24
+      - entity: sensor.wattpulse_host_sag_loaded
+        type: history-graph
+        hours_to_show: 24

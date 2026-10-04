@@ -67,10 +67,14 @@ json_valid() {
     else return 0; fi
 }
 
-# wp <fixture> <args...> : run the tool against a fixture tree
+# wp <fixture> <args...> : run the tool against a fixture tree.
+#
+# Both roots are pointed at the fixture, or a test would see the real machine's
+# hwmon rails even when it means to model a machine with no supply at all.
 wp() {
     local fixture=$1; shift
     WATTPULSE_SYSFS_ROOT="$FIXTURES/$fixture/power_supply" \
+    WATTPULSE_HWMON_ROOT="$FIXTURES/$fixture/hwmon" \
     WATTPULSE_EVENT_LOG="$WORK/events.log" \
     WATTPULSE_PLUGIN_LOG="$WORK/plugins.log" \
     NO_COLOR=1 "$WP" "$@"
@@ -114,7 +118,7 @@ test_case "cli: version, help and usage errors" && {
 
     out=$(wp empty --once 2>&1); rc=$?
     assert_exit "no power supply exits 3" 3 "$rc"
-    assert_contains "no supply is explained" "$out" "no power supply found"
+    assert_contains "no supply is explained" "$out" "no reader found usable hardware"
     assert_contains "no supply points at doctor" "$out" "--doctor"
 }
 

@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # WattPulse: Fixed-point maths, JSON helpers, the sensor layer and sample accounting.
 # Sourced by wattpulse.sh, never executed directly. Shares its global state.
+#
+# shellcheck disable=SC2034
+# The whole module split runs on one set of globals: a variable assigned here is
+# read by a different file, which shellcheck cannot see without -x. Every SC2034
+# in this file is therefore a false positive, so the check is disabled for the
+# file rather than with a growing list of line level exceptions.
+# Sourced by wattpulse.sh, never executed directly. Shares its global state.
 
 # ---------------------------------------------------------------------------
 # Fixed-point maths on integer micro-units. Percentages are carried as integer
@@ -26,7 +33,16 @@ to_bp() { # decimal string -> string with two decimals, no leading zeros in the 
     printf -- '%d.%02d' "$D_WHOLE" "$(( D_FRAC / 10000 ))"
 }
 
-bp_str() { printf -- '%d.%02d' "$(($1 / 100))" "$(($1 % 100))"; }
+bp_str() { # basis points -> decimal string, negatives included
+    local v=$1 sign=""
+    # Bash truncates a negative division toward zero and leaves the remainder
+    # negative, so -240 bp would print as "-2.-40" without the sign split.
+    if (( v < 0 )); then
+        sign='-'
+        v=$(( -v ))
+    fi
+    printf -- '%s%d.%02d' "$sign" "$(( v / 100 ))" "$(( v % 100 ))"
+}
 
 # drop_bp <numerator> <denominator> -> the ratio as basis points, clamped at zero
 drop_bp() {
@@ -94,214 +110,11 @@ jint() { # integer, or JSON null when the driver does not publish it
 
 now_iso() { date -u +%Y-%m-%dT%H:%M:%SZ; }
 hostname_s() { hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || printf 'unknown'; }
-# ---------------------------------------------------------------------------
-# Sensor layer. sysfs is authoritative and cheap (one read() per attribute);
-# upower is the fallback for drivers that do not expose sysfs, notably the
-# Apple SMC backend used on T2 Macs running Linux.
-# ---------------------------------------------------------------------------
-ps_cache_uevents() {
-    local dir name line key val
-    for dir in "$WATTPULSE_SYSFS_ROOT"/*; do
-        [[ -d $dir ]] || continue
-        name=${dir##*/}
-        [[ -r $dir/uevent ]] || continue
-        while IFS= read -r line; do
-            [[ $line == *=* ]] || continue
-            key=${line%%=*}
-            val=${line#*=}
-            [[ -n ${PS_UEVENT["$name|$key"]+set} ]] || PS_UEVENT["$name|$key"]=$val
-        done < "$dir/uevent"
-    done
-}
-
-ps_get() { # supply attribute -> PS_VAL (raw driver units)
-    local file="$WATTPULSE_SYSFS_ROOT/$1/$2"
-    PS_VAL=""
-    if [[ -r $file ]]; then
-        read -r PS_VAL < "$file" || PS_VAL=""
-        [[ -n $PS_VAL ]] && return 0
-    fi
-    PS_VAL=${PS_UEVENT["$1|POWER_SUPPLY_${2^^}"]-}
-    [[ -n $PS_VAL ]]
-}
-
-ps_has() {
-    local file="$WATTPULSE_SYSFS_ROOT/$1/$2"
-    [[ -r $file ]] || [[ -n ${PS_UEVENT["$1|POWER_SUPPLY_$2"]+set} ]]
-}
-
-list_supplies() {
-    local dir
-    for dir in "$WATTPULSE_SYSFS_ROOT"/*; do
-        [[ -d $dir ]] && printf '%s\n' "${dir##*/}"
-    done
-}
-
-select_supply() {
-    local name type ac_present=0
-    local fallback=""
-    SUPPLY_SUMMARY=""
-    while IFS= read -r name; do
-        [[ -n $name ]] || continue
-        if ps_get "$name" type; then
-            type=$PS_VAL
-        else
-            type="unknown"
-        fi
-        case "$type" in
-            Battery)
-                if [[ -z $BAT_SUPPLY ]]; then BAT_SUPPLY=$name; fi
-                SUPPLY_SUMMARY+="  $name: $type"$'\n'
-                ;;
-            USB|Mono|Wall|USB_C|USB_PD|Unknown)
-                [[ -r "$WATTPULSE_SYSFS_ROOT/$name/online" ]] && ac_present=1
-                ;;
-        esac
-        SUPPLY_SUMMARY+="  $name: $type"$'\n'
-        # Mains-only machines (a Pi on USB-C, a desktop, a laptop with the battery
-        # removed) still publish a measurable rail, so keep one as a fallback
-        # instead of reporting no power supply at all.
-        if [[ $type != Battery && -z $fallback ]] && ps_has "$name" voltage_now; then
-            fallback=$name
-        fi
-    done < <(list_supplies)
-    AC_PRESENT=$ac_present
-    if [[ -z $BAT_SUPPLY ]]; then
-        BAT_SUPPLY=$fallback
-        [[ -n $fallback ]] && SUPPLY_KIND="mains"
-    fi
-    [[ -n $BAT_SUPPLY ]] || return 1
-    if [[ $SUPPLY_KIND == mains ]]; then
-        ps_get "$BAT_SUPPLY" type && SUPPLY_KIND=${PS_VAL,,}
-    fi
-    return 0
-}
-
-# Determine the nominal (full) voltage and the critical floor in microvolts.
-resolve_nominal() {
-    local v
-    NOMINAL_SOURCE=""
-    if [[ -n $WATTPULSE_NOMINAL_V ]]; then
-        NOMINAL_V_UV=$(uv_from_volts "$WATTPULSE_NOMINAL_V") || return 1
-        NOMINAL_SOURCE="config"
-        return 0
-    fi
-    if [[ -n $BAT_SUPPLY ]]; then
-        for v in voltage_max_design voltage_max voltage_min_design; do
-            if ps_get "$BAT_SUPPLY" "$v" && [[ $PS_VAL =~ ^[0-9]+$ ]] && (( PS_VAL > 0 )); then
-                NOMINAL_V_UV=$PS_VAL
-                NOMINAL_SOURCE="sysfs:$v"
-                return 0
-            fi
-        done
-    fi
-    # Non-battery supplies (USB-C PD on a Pi, laptop bricks) publish a 5V
-    # ceiling that is the real nominal rail.
-    local name
-    while IFS= read -r name; do
-        [[ -n $name && $name != "$BAT_SUPPLY" ]] || continue
-        for v in voltage_max voltage_now; do
-            if ps_get "$name" "$v" && [[ $PS_VAL =~ ^[0-9]+$ ]] && (( PS_VAL > 1000000 )); then
-                NOMINAL_V_UV=$PS_VAL
-                NOMINAL_SOURCE="sysfs:$name/$v"
-                return 0
-            fi
-        done
-    done < <(list_supplies)
-    return 1
-}
-
 uv_from_volts() {
     local v=${1%%[!0-9.]*}
     [[ $v =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 1
     split_decimal "$v"
     printf '%d' $(( D_WHOLE * 1000000 + D_FRAC ))
-}
-
-# ---------------------------------------------------------------------------
-# Per-sample power read. Sets PS_STATE, PS_VOLT_UV, PS_PERC, PS_CURRENT_UA,
-# PS_POWER_MW, PS_HEALTH_PCT, PS_CYCLES, PS_ONLINE.
-# ---------------------------------------------------------------------------
-read_power_sysfs() {
-    local full design
-    PS_STATE=""; PS_VOLT_UV=""; PS_PERC=""; PS_CURRENT_UA=""
-    PS_POWER_MW=""; PS_HEALTH_PCT=""; PS_CYCLES=""; PS_ONLINE=""
-    VOLT_FLOOR_UV=0
-
-    ps_get "$BAT_SUPPLY" voltage_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_VOLT_UV=$PS_VAL
-    ps_get "$BAT_SUPPLY" capacity && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_PERC=$PS_VAL
-    ps_get "$BAT_SUPPLY" status && PS_STATE=${PS_VAL//_/ }
-    ps_get "$BAT_SUPPLY" current_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_CURRENT_UA=$PS_VAL
-    ps_get "$BAT_SUPPLY" cycle_count && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_CYCLES=$PS_VAL
-    ps_get "$BAT_SUPPLY" voltage_min && [[ $PS_VAL =~ ^[0-9]+$ ]] && VOLT_FLOOR_UV=$PS_VAL
-    # Power can be published directly instead of as voltage times current.
-    if [[ -z $PS_CURRENT_UA ]]; then
-        ps_get "$BAT_SUPPLY" power_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_POWER_MW=$PS_VAL
-    fi
-
-    # State of health: measured full charge against the factory design value.
-    # This is the single most useful number for a suspect power supply.
-    full=""; design=""
-    ps_get "$BAT_SUPPLY" energy_full && full=$PS_VAL
-    ps_get "$BAT_SUPPLY" energy_full_design && design=$PS_VAL
-    if [[ ! $full =~ ^[0-9]+$ || ! $design =~ ^[0-9]+$ || "$design" -le 0 ]]; then
-        full=""; design=""
-        ps_get "$BAT_SUPPLY" charge_full && full=$PS_VAL
-        ps_get "$BAT_SUPPLY" charge_full_design && design=$PS_VAL
-    fi
-    if [[ $full =~ ^[0-9]+$ && $design =~ ^[0-9]+$ ]] && (( design > 0 )); then
-        PS_HEALTH_PCT=$(( full * 10000 / design ))
-    fi
-
-    # Instantaneous power, when the driver exposes both rails.
-    if [[ $PS_VOLT_UV =~ ^[0-9]+$ && $PS_CURRENT_UA =~ ^[0-9]+$ ]]; then
-        # microvolt * microamp is 1e-12 W, so milliwatts divide by 1e9.
-        PS_POWER_MW=$(( PS_VOLT_UV * PS_CURRENT_UA / 1000000000 ))
-    fi
-
-    # Mains presence: any non-battery supply that reports online=1.
-    local name
-    while IFS= read -r name; do
-        [[ -n $name && $name != "$BAT_SUPPLY" ]] || continue
-        if ps_get "$name" online; then
-            PS_ONLINE=$PS_VAL
-        elif [[ -r "$WATTPULSE_SYSFS_ROOT/$name/online" ]]; then
-            continue
-        elif [[ -n ${PS_UEVENT["$name|POWER_SUPPLY_ONLINE"]+set} ]]; then
-            PS_ONLINE=${PS_UEVENT["$name|POWER_SUPPLY_ONLINE"]}
-        fi
-        [[ -n $PS_ONLINE ]] && break
-    done < <(list_supplies)
-    return 0
-}
-
-# upower fallback: one call per sample, parsed with anchored sed so that
-# state-history, voltage_now and warning-level cannot be mistaken for the
-# fields we want (the previous version matched bare substrings and did).
-UPOWER_BAT=""
-read_power_upower() {
-    PS_STATE=""; PS_VOLT_UV=""; PS_PERC=""; PS_CURRENT_UA=""
-    PS_POWER_MW=""; PS_HEALTH_PCT=""; PS_CYCLES=""; PS_ONLINE=""
-    VOLT_FLOOR_UV=0
-    local data line
-    data=$(upower -i "$UPOWER_BAT" 2>/dev/null) || return 1
-    line=$(printf '%s\n' "$data" | sed -n 's/^[[:space:]]*state:[[:space:]]*//p' | head -n 1)
-    PS_STATE=${line,,}
-    line=$(printf '%s\n' "$data" | sed -n 's/^[[:space:]]*voltage:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' | head -n 1)
-    if [[ -n $line ]]; then
-        PS_VOLT_UV=$(uv_from_volts "$line")
-    fi
-    line=$(printf '%s\n' "$data" | sed -n 's/^[[:space:]]*percentage:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' | head -n 1)
-    if [[ -n $line ]]; then
-        PS_PERC=${line%%.*}
-    fi
-    line=$(printf '%s\n' "$data" | sed -n 's/^[[:space:]]*energy-rate:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' | head -n 1)
-    if [[ -n $line ]]; then
-        PS_POWER_MW=$(jnum_mw "$line")
-    fi
-    line=$(printf '%s\n' "$data" | sed -n 's/^[[:space:]]*voltage-design:[[:space:]]*\([0-9][0-9.]*\).*/\1/p' | head -n 1)
-    [[ -n $line ]] && NOMINAL_V_UV=$(uv_from_volts "$line")
-    return 0
 }
 
 jnum_mw() { # watts with decimals -> milliwatts
@@ -310,16 +123,24 @@ jnum_mw() { # watts with decimals -> milliwatts
     printf '%d' $(( D_WHOLE * 1000 + D_FRAC / 1000 ))
 }
 
+# ---------------------------------------------------------------------------
+# read_power: run every active reader and reconcile what they found.
+#
+# Readers speak in PS_* variables; the rest of the tool has always used
+# VOLT_FLOOR_UV and NOMINAL_V_UV for the reference rail, so they are synced here
+# rather than renaming every call site.
+# ---------------------------------------------------------------------------
 read_power() {
-    if [[ -n $BAT_SUPPLY ]]; then
-        read_power_sysfs
-    elif [[ -n $UPOWER_BAT ]]; then
-        read_power_upower || return 1
-    else
-        return 1
-    fi
+    reader_read_all || return 1
+    VOLT_FLOOR_UV=$PS_VOLT_FLOOR_UV
+    NOMINAL_V_UV=$PS_NOMINAL_V_UV
+    ON_BATTERY=$(wp_ctx_get nut_ups_on_battery)
+    [[ -n $ON_BATTERY ]] || ON_BATTERY=$(wp_ctx_get vcgencmd_under_voltage_now)
     return 0
 }
+
+HAVE_PCT=false
+
 # ---------------------------------------------------------------------------
 # Sample accounting. Idle and load samples are kept apart on purpose: a supply
 # that only sags while the CPU is busy is a different fault from one that sags
@@ -353,6 +174,10 @@ record_sample() {
         if (( PS_PERC > MAX_PERC )); then MAX_PERC=$PS_PERC; fi
     fi
     [[ $PS_CURRENT_UA =~ ^[0-9]+$ ]] && LAST_CURRENT_UA=$PS_CURRENT_UA
+    # The verdict is derived state, refreshed here so that anything reading it
+    # afterwards (the history row, the sinks, the dashboard) sees this sample's
+    # answer rather than the previous one's.
+    compute_verdict
     return 0
 }
 
@@ -376,21 +201,88 @@ floor_volt() { # effective critical floor in microvolts
     printf '%d' "$floor"
 }
 
+# ---------------------------------------------------------------------------
+# Floor state with hysteresis.
+#
+# A rail that dips below its limit for one sample and comes straight back is a
+# measurement artefact far more often than a fault. Requiring N consecutive
+# samples on the far side of the threshold before the state changes means a
+# flapping cable cannot raise and clear an alert every few seconds, at the cost
+# of N samples of delay on a real fault.
+# ---------------------------------------------------------------------------
+FLOOR_LOW_RUN=0
+FLOOR_HIGH_RUN=0
+
 check_floor() {
-    local floor
+    local floor need=$WATTPULSE_FLOOR_HYSTERESIS
     floor=$(floor_volt)
     (( floor > 0 )) || return 0
+    (( need < 1 )) && need=1
+
     if (( PS_VOLT_UV < floor )); then
-        if ! $FLOOR_BREACH; then
+        FLOOR_HIGH_RUN=0
+        FLOOR_LOW_RUN=$(( FLOOR_LOW_RUN + 1 ))
+        # The first sample of a session always counts. Hysteresis exists to
+        # suppress flapping between states, not to hide the opening reading from
+        # a one shot check, which would otherwise call a machine below its limit
+        # healthy on every single run.
+        if (( SAMPLE_COUNT <= 1 )); then need=1; fi
+        if ! $FLOOR_BREACH && (( FLOOR_LOW_RUN >= need )); then
             FLOOR_BREACH=true
             FLOOR_BREACH_SINCE=$(now_iso)
             emit_threshold "under-voltage"
         fi
     elif $FLOOR_BREACH; then
-        FLOOR_BREACH=false
-        emit_recovered
+        FLOOR_LOW_RUN=0
+        FLOOR_HIGH_RUN=$(( FLOOR_HIGH_RUN + 1 ))
+        if (( FLOOR_HIGH_RUN >= need )); then
+            FLOOR_BREACH=false
+            emit_recovered
+        fi
+    else
+        FLOOR_LOW_RUN=0
+        FLOOR_HIGH_RUN=0
     fi
     return 0
+}
+
+# ---------------------------------------------------------------------------
+# Adapter adequacy, the most useful laptop finding there is.
+#
+# A machine that is on mains, under load, and still discharging its battery is
+# telling you the adapter cannot supply what the machine is asking for. The
+# battery bridges the gap, which shows up as sag and as heat, and it is why a
+# 45W charger on a 65W machine is never obvious until you measure it.
+# ---------------------------------------------------------------------------
+adapter_state() { # sets ADAPTER_ADEQUATE to ok, undersized or unknown
+    local rated draw
+    ADAPTER_ADEQUATE="unknown"
+    rated=$(wp_ctx_get sysfs_adapter_w)
+    [[ -n $rated ]] || return 0
+    ADAPTER_RATED_W=$rated
+    draw=${PS_POWER_MW:-0}
+    (( draw <= 0 )) && return 0
+    # Ten percent of headroom before the adapter counts as undersized: a brick
+    # rated exactly at peak draw is correctly sized and reports nothing.
+    if (( draw * 100 > (rated + rated / 10) * 100 )); then
+        ADAPTER_ADEQUATE="undersized"
+    else
+        ADAPTER_ADEQUATE="ok"
+    fi
+    return 0
+}
+
+ADAPTER_ADEQUATE="unknown"
+ADAPTER_RATED_W=""
+
+# A battery discharging while mains is present. Only meaningful under load: at
+# idle every laptop tops its battery up slowly, which is normal.
+discharging_on_ac() {
+    local state=${PS_STATE,,}
+    [[ $PS_ONLINE == 1 ]] || return 1
+    [[ $state == discharging ]] || return 1
+    [[ -n $STRESS_PID ]] && return 0
+    return 1
 }
 
 sag_total_pct() {
@@ -438,8 +330,22 @@ compute_verdict() {
     sag_loaded=$(sag_loaded_pct)
     sag_total=$(sag_total_pct)
     health=${PS_HEALTH_PCT:-}
-
-    if $FLOOR_BREACH; then
+    adapter_state
+    # The most severe first, so the reason a session is called a fault is the most
+    # urgent thing that is actually wrong.
+    if [[ $(wp_ctx_get nut_ups_on_battery) == 1 ]]; then
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="mains_unstable"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="the UPS is on battery: the mains input is not holding"
+    elif [[ $(wp_ctx_get vcgencmd_under_voltage_now) == 1 ]]; then
+        # No rail to compare against, so the firmware flag is the only evidence
+        # there is, and it is the same signal the Pi's own warning uses.
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="undervoltage_flag"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="the firmware reports under-voltage right now"
+    elif $FLOOR_BREACH; then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="floor"
         VERDICT_EXIT=$EXIT_FAULT
@@ -449,6 +355,16 @@ compute_verdict() {
         VERDICT_CAUSE="capacity"
         VERDICT_EXIT=$EXIT_FAULT
         VERDICT_REASON="battery capacity degraded to $(bp_str "$health")% of design"
+    elif [[ $ADAPTER_ADEQUATE == undersized ]]; then
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="adapter_undersized"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="drawing $(jdec "${PS_POWER_MW:-0}" 1000 0)W from an adapter rated ${ADAPTER_RATED_W}W"
+    elif discharging_on_ac; then
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="adapter_undersized"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="on mains and under load, yet still discharging: the adapter is undersized"
     elif bp_ge "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"; then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="sag"

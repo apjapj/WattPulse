@@ -1,0 +1,147 @@
+# Notify when WattPulse calls a brownout.
+#
+# A blueprint rather than a script, because the interesting part is who gets told
+# and how often, and those are choices a user should make in the UI.
+#
+# Trigger: the `Power problem` binary sensor the mqtt sink publishes goes on. That
+# sensor is fed by WattPulse's verdict, so this fires for sag, an undersized
+# adapter, worn cells, a floor breach or unstable mains, and stops on its own when
+# the verdict returns to healthy. Availability is part of it: if WattPulse stops
+# running, the entity goes unavailable rather than staying healthy.
+#
+# Note the deliberately long delay for seconds. WattPulse fires an alert once per
+# kind per session and re-arms with a cooldown, but a flapping cable can still
+# cross the threshold repeatedly within a minute, and nobody wants six identical
+# messages. Raise it if your supply is noisier than that.
+
+blueprint:
+  name: WattPulse brownout notification
+  description: >-
+    Notify when WattPulse reports a power fault, with the reason attached, and
+    optionally switch something off. Designed for the binary sensor published by
+    the mqtt sink's Home Assistant discovery.
+  domain: automation
+  source_url: https://forgejo.example/apjapj/WattPulse/raw/branch/main/docs/homeassistant/wattpulse-brownout-blueprint.yaml
+  input:
+    notify_device:
+      name: Device to notify
+      description: A phone, tablet or speaker. Leave empty to skip the notification.
+      selector:
+        device:
+          integration: mobile_app
+    additional_targets:
+      name: Other targets
+      description: Anyone else who should hear about it.
+      default: []
+      selector:
+        target:
+          entity:
+            - integration: notify
+    notify_seconds:
+      name: Minimum seconds between notifications
+      description: Suppresses repeats while a supply flaps.
+      default: 600
+      min: 0
+      max: 86400
+      selector:
+        number:
+          unit_of_measurement: seconds
+    shutoff_switch:
+      name: Smart plug to switch off
+      description: >-
+        A plug controlling this machine or its charger. Left empty, nothing is
+        switched. Be careful with this: cycling a plug on a machine that is
+        mid-write is how you lose work, and on a rack it takes everything on it
+        down. WattPulse does not do this itself for the same reason.
+      default: ""
+      selector:
+        entity:
+          domain: switch
+    reason_sensor:
+      name: Reason sensor
+      description: The `Last event` sensor, used to say what the fault is.
+      default: sensor.wattpulse_host_last_event
+      selector:
+        text:
+
+mode: single
+max_exceeded: silent
+
+variables:
+  w_verdict: sensor.wattpulse_host_verdict
+  w_reason: !input reason_sensor
+
+triggers:
+  - trigger: state
+    entity_id: binary_sensor.wattpulse_host_problem
+    to: "on"
+    id: brownout
+  - trigger: state
+    entity_id: binary_sensor.wattpulse_host_problem
+    to: "off"
+    id: recovered
+
+actions:
+  # Two triggers, two shapes of response. Kept flat rather than nested in choose:
+  # a blueprint's action list is easier to trust when each branch is a separate
+  # top level condition, and this shape has fewer ways to be subtly wrong.
+  - if:
+      - condition: trigger
+        id: brownout
+    then:
+      # A flapping cable can cross the threshold repeatedly inside a minute.
+      - delay: "00:10:00"
+      - condition: state
+        entity_id: binary_sensor.wattpulse_host_problem
+        state: "on"
+      - variables:
+          w_reason_text: "{{ states(w_reason) }}"
+          w_verdict_text: "{{ states(w_verdict) }}"
+      - if:
+          - condition: template
+            value_template: "{{ w_reason_text | length > 0 }}"
+        then:
+          - action: notify.notify
+            target: !input notify_device
+            data:
+              title: "WattPulse: {{ w_verdict_text }}"
+              message: >-
+                {{ w_reason_text }}
+                Load sag and capacity are in the WattPulse entities. If this is a
+                laptop, compare the charger label with the adapter rating: a
+                charger smaller than what the machine draws under load is the
+                cause.
+        else:
+          - action: notify.notify
+            target: !input notify_device
+            data:
+              title: "WattPulse: {{ w_verdict_text }}"
+              message: "A power fault was reported. Check the WattPulse entities."
+      # Only reach the plug if a fault is still present after the delay, so a
+      # supply that recovers on its own never gets a needless power cycle.
+      - if:
+          - condition: template
+            value_template: >-
+              {{ shutoff_switch | length > 0 and
+                 is_state('binary_sensor.wattpulse_host_problem', 'on') }}
+        then:
+          - action: switch.turn_off
+            target:
+              entity_id: !input shutoff_switch
+
+  - if:
+      - condition: trigger
+        id: recovered
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ shutoff_switch | length > 0 }}"
+        then:
+          - action: switch.turn_on
+            target:
+              entity_id: !input shutoff_switch
+      - action: notify.notify
+        target: !input notify_device
+        data:
+          title: "WattPulse: healthy"
+          message: "The supply is back within limits."

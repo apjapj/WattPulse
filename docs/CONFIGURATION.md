@@ -36,6 +36,8 @@ machine can read the command line of every other one. Give the file mode 0600.
 | `WATTPULSE_INTERVAL` | `2` | Seconds between readings. 1 to 3600 |
 | `WATTPULSE_SYSFS_ROOT` | `/sys/class/power_supply` | Where supplies are discovered. Point it at a fixture tree to test |
 | `WATTPULSE_TAIL_LINES` | `8` | Events kept on the dashboard, also capped by terminal height |
+| `WATTPULSE_READER_ORDER` | directory order | Force the reader order, for example `nut sysfs` |
+| `WATTPULSE_HWMON_ROOT` | `/sys/class/hwmon` | Where rails are discovered |
 
 ## Thresholds
 
@@ -46,6 +48,9 @@ machine can read the command line of every other one. Give the file mode 0600.
 | `WATTPULSE_FLOOR_RATIO` | `0.90` | Critical floor as a fraction of nominal, so the default floor sits 10% below nominal |
 | `WATTPULSE_NOMINAL_V` | auto | Force the nominal voltage in volts. Empty means ask the driver |
 | `WATTPULSE_HEALTH_WARN_PCT` | `80` | Capacity below this percentage of design is a fault |
+| `WATTPULSE_FLOOR_HYSTERESIS` | `2` | Consecutive samples needed to change the floor state. The first sample of a session always counts, so `--once` still calls a machine below its limit a fault |
+| `WATTPULSE_ALERT_COOLDOWN` | `900` | Seconds before the same alert may fire again |
+| `WATTPULSE_HISTORY` | `~/.local/state/wattpulse/history.csv` | Where the health history is kept, written only with `--history` |
 
 `WATTPULSE_SAG_INFO_PCT` is reported to dashboards and included in the dashboard, but it does not
 change the verdict. The verdict uses `WATTPULSE_SAG_WARN_PCT` and the capacity and floor rules.
@@ -105,6 +110,9 @@ screensaver should keep working while a session runs.
 
 | Key | Default | Notes |
 | :--- | :--- | :--- |
+| `WATTPULSE_MQTT_DISCOVER` | `1` | Publish Home Assistant discovery config from the `mqtt` sink |
+| `WATTPULSE_MQTT_PREFIX` | `homeassistant` | Discovery topic prefix |
+| `WATTPULSE_MQTT_RETAIN` | `1` | Retain state messages |
 | `WATTPULSE_PLUGINS` | empty | Space or comma separated sink names, same syntax as `--plugins` |
 | `WATTPULSE_PLUGIN_DIR` | empty | Searched before the bundled `plugins/` directory |
 | `WATTPULSE_PLUGIN_TIMEOUT` | `5` | Seconds before a sink is killed |
@@ -136,6 +144,50 @@ not a terminal and the dashboard is enabled, each sample is written as one log l
 
 The code follows the verdict even after Ctrl-C. Note that this means a session interrupted by hand
 still reports the fault it had found, which is what a scheduled check wants.
+
+## Verifying an alert path
+
+```bash
+./wattpulse.sh --test-sink ntfy
+```
+
+This checks that the sink is configured, then sends a synthetic `threshold_breach`
+fault through it and reports whether it was delivered. A monitoring tool that has
+never delivered a message is a monitoring tool you find out about at the worst
+possible moment, so this is worth running once per sink when you set it up.
+
+## Prometheus
+
+Point `--metrics` at the node_exporter textfile collector directory and
+WattPulse becomes a scrape target with no listener of its own:
+
+```bash
+./wattpulse --quiet -t 0 -i 15 \
+  --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom \
+  --no-history --no-journal
+```
+
+```yaml
+# node_exporter.service
+ExecStart=/usr/bin/node_exporter \
+  --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: wattpulse
+    static_configs:
+      - targets: ['localhost:9100']
+```
+
+The file is written to a temporary name and renamed, so a scrape never catches a
+half written document. node_exporter uses the file's modification time for
+staleness, which is the point: a dead WattPulse makes the metrics go stale on their
+own rather than freezing at the last healthy value.
+
+`packaging/grafana/wattpulse.json` is a dashboard for it, with a table of
+supplies sorted worst first by load sag.
 
 ## Validating a configuration
 

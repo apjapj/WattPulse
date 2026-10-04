@@ -31,21 +31,9 @@ payload=${2:?payload path missing}
 event=${1:-unknown}
 job=${WATTPULSE_PUSHGATEWAY_JOB:-wattpulse}
 instance=$(wp_field "$payload" host)
-samples=$(wp_field "$payload" samples)
 base=${WATTPULSE_PUSHGATEWAY_URL%/}
 
-body="wattpulse_info{job=\"$job\",host=\"$instance\",verdict=\"$(wp_field "$payload" verdict)\"} 1"
-# session_start arrives before the first reading, so pushing zeros here would
-# draw a flat line at zero on every dashboard.
-if [[ $samples =~ ^[0-9]+$ ]] && (( samples > 0 )); then
-    for key in voltage_v voltage_min_v voltage_max_v sag_pct sag_loaded_pct sag_idle_pct \
-               charge_pct current_a power_w health_pct events_total samples; do
-        value=$(wp_field "$payload" "$key")
-        [[ $value =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || continue
-        body+=$'\n'"wattpulse_$key{job=\"$job\",host=\"$instance\"} $value"
-    done
-fi
-body+=$'\n'"wattpulse_event_info{job=\"$job\",host=\"$instance\",event=\"$event\"} 1"
+body=$(wp_exposition "$payload" "$event" "$job" "$instance")
 
 args=(-sS --fail-with-body --max-time "${WATTPULSE_HTTP_TIMEOUT:-10}"
     -H 'Content-Type: text/plain; version=0.0.4'

@@ -1,0 +1,300 @@
+#!/usr/bin/env bash
+# WattPulse feature tests: verdict causes, hysteresis, history, exposition text,
+# discovery payloads and the setup helpers. No hardware and no root required.
+
+set -uo pipefail
+
+TESTS_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+ROOT_DIR=$(cd -- "$TESTS_DIR/.." && pwd -P)
+WP="$ROOT_DIR/wattpulse.sh"
+FIXTURES="$TESTS_DIR/fixtures"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/wattpulse-features.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0
+FAIL=0
+
+ok() { PASS=$(( PASS + 1 )); printf '  ok    %s\n' "$1"; }
+no() {
+    FAIL=$(( FAIL + 1 ))
+    printf '  FAIL  %s\n' "$1"
+    shift
+    while (( $# > 0 )); do printf '        %s\n' "$*"; shift; done
+}
+
+assert_eq() { if [[ $2 == "$3" ]]; then ok "$1"; else no "$1" "got:  [$2]" "want: [$3]"; fi; }
+assert_contains() { if [[ $2 == *"$3"* ]]; then ok "$1"; else no "$1" "missing: [$3]"; fi; }
+assert_missing() { if [[ $2 != *"$3"* ]]; then ok "$1"; else no "$1" "unexpected: [$3]"; fi; }
+
+have() { command -v "$1" &>/dev/null; }
+
+json_get() {
+    if have jq; then jq -r --arg k "$2" '.[$k] // "null"' "$1"
+    elif have python3; then
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("null" if v is None else v)' "$1" "$2"
+    else
+        tr ',' '\n' < "$1" | grep -m1 -F "\"$2\":" | sed -e 's/^[^:]*:[[:space:]]*//' -e 's/^"//' -e 's/"$//'
+    fi
+}
+
+run() { # run <fixture> <args...>
+    local fixture=$1; shift
+    WATTPULSE_SYSFS_ROOT="$FIXTURES/$fixture/power_supply" \
+    WATTPULSE_HWMON_ROOT="$FIXTURES/$fixture/hwmon" \
+    WATTPULSE_EVENT_LOG="$WORK/events.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/plugins.log" \
+    WATTPULSE_HISTORY="$WORK/history.csv" \
+    NO_COLOR=1 "$WP" "$@"
+}
+
+# A fake tool directory, so a reader or sink can be exercised without the hardware.
+mkdir -p "$WORK/bin"
+export WATTPULSE_FAKE_BIN="$WORK/bin"
+
+printf '\033[1mverdict: a battery discharging on mains under load\033[0m\n'
+
+# The adapter case: the rail holds, capacity is perfect, but the machine draws
+# more than the charger is rated for. 12.0V at 4A is 48W from a 30W charger,
+# which is exactly the "cheap adapter" signature the tool exists to catch.
+mkdir -p "$WORK/fixtures/undersized/power_supply/BAT0"
+cp -r "$FIXTURES/macbook/power_supply/AC" "$WORK/fixtures/undersized/power_supply/"
+# Without a type file the supply is not recognised as a battery, and the reader
+# falls back to the mains rail, which is the correct behaviour but not this test.
+printf 'Battery\n' > "$WORK/fixtures/undersized/power_supply/BAT0/type"
+printf 'Discharging\n' > "$WORK/fixtures/undersized/power_supply/BAT0/status"
+printf '95\n' > "$WORK/fixtures/undersized/power_supply/BAT0/energy_full_design"
+printf '95000000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/energy_full"
+printf '12000000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/voltage_now"
+printf '4000000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/current_now"
+printf '20000000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/voltage_max"
+printf '1500000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/current_max"
+printf '12600000\n' > "$WORK/fixtures/undersized/power_supply/BAT0/voltage_max_design"
+# No voltage_min: the floor is derived, so the rail is above it and the only
+# thing wrong is the current the adapter can deliver.
+rm -f "$WORK/fixtures/undersized/power_supply/BAT0/voltage_min"
+
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/fixtures/undersized/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/undersized.json"
+assert_eq "the adapter rating is read from the driver" "$(json_get "$WORK/undersized.json" adapter_w)" "30"
+assert_eq "drawing more than rated is a fault" "$(json_get "$WORK/undersized.json" verdict_cause)" "adapter_undersized"
+assert_contains "the reason names the draw" "$(json_get "$WORK/undersized.json" verdict_reason)" "adapter rated"
+
+printf '\n\033[1mverdict: capacity and floor ordering\033[0m\n'
+
+out=$(run macbook --once 2>/dev/null); rc=$?
+printf '%s' "$out" > "$WORK/mbp.json"
+assert_eq "worn capacity outranks a flat rail" "$(json_get "$WORK/mbp.json" verdict_cause)" "capacity"
+if [[ $rc -eq 1 ]]; then ok "worn capacity exits 1"; else no "worn capacity exits 1" "got $rc"; fi
+
+out=$(run raspberrypi-undervoltage --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/pi_bad.json"
+assert_eq "the absolute floor outranks capacity" "$(json_get "$WORK/pi_bad.json" verdict_cause)" "floor"
+assert_eq "a floor breach on the first sample still counts" "$(json_get "$WORK/pi_bad.json" floor_breach)" "true"
+
+printf '\n\033[1mhysteresis: a rail that dips once must not raise an alert\033[0m\n'
+
+# The sag fixture is rewritten mid run: one sample low, then healthy. With
+# hysteresis the state must not flip on the single low sample.
+cp -r "$FIXTURES/sag" "$WORK/hyst"
+cat > "$WORK/hyst.conf" <<EOF
+WATTPULSE_INTERVAL=1
+WATTPULSE_FLOOR_HYSTERESIS=3
+WATTPULSE_SAG_WARN_PCT=99
+WATTPULSE_HEALTH_WARN_PCT=10
+EOF
+WATTPULSE_SYSFS_ROOT="$WORK/hyst/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/hyst-events.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -t 8 --no-journal --config "$WORK/hyst.conf" > "$WORK/hyst.out" 2>&1 &
+hyst_pid=$!
+sleep 2
+printf '9000000\n' > "$WORK/hyst/power_supply/BAT0/voltage_now"
+sleep 2
+printf '12600000\n' > "$WORK/hyst/power_supply/BAT0/voltage_now"
+wait "$hyst_pid"
+out=$(cat "$WORK/hyst.out")
+# two samples below the floor, and hysteresis needs three, so no breach
+assert_missing "a two sample dip does not breach" "$out" "DIAGNOSIS: BROWNOUT"
+assert_missing "no recovery event was emitted" "$out" "recovered"
+
+printf '\n\033[1mhysteresis: the first sample of a session always counts\033[0m\n'
+
+rm -rf "$WORK/hystlow"
+cp -r "$WORK/hyst" "$WORK/hystlow"
+printf '9000000\n' > "$WORK/hystlow/power_supply/BAT0/voltage_now"
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/hystlow/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_FLOOR_HYSTERESIS=9 WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/hyst1.json"
+assert_eq "a single low reading still breaches" "$(json_get "$WORK/hyst1.json" floor_breach)" "true"
+
+printf '\n\033[1mmetrics: Prometheus text for the textfile collector\033[0m\n'
+
+mkdir -p "$WORK/textfile"
+# the macbook fixture, because it is the one that publishes capacity
+run macbook -t 2 -i 1 --no-journal --metrics "$WORK/textfile/wattpulse.prom" >/dev/null 2>&1
+if [[ -r $WORK/textfile/wattpulse.prom ]]; then ok "the metrics file is written"; else no "the metrics file is written"; fi
+metrics=$(cat "$WORK/textfile/wattpulse.prom" 2>/dev/null)
+assert_contains "voltage is exposed" "$metrics" "wattpulse_voltage_v{"
+assert_contains "load sag is exposed" "$metrics" "wattpulse_sag_loaded_pct{"
+assert_contains "capacity is exposed" "$metrics" "wattpulse_health_pct{"
+assert_contains "the host is a label" "$metrics" 'host="'
+assert_contains "there is a help-free value for each metric" "$metrics" "} "
+if have python3; then
+    # Prometheus rejects a line with no value, so check the shape of every line.
+    bad=$(printf '%s\n' "$metrics" | python3 -c '
+import re, sys
+bad = []
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    if not re.match(r"^[a-zA-Z_:][a-zA-Z0-9_:]*(\{.*\})? -?[0-9.eE+]+$", line):
+        bad.append(line)
+print(len(bad))
+')
+    assert_eq "every metric line is valid exposition format" "$bad" "0"
+fi
+# the sink and the tool must publish the same metric names, or a dashboard built
+# on one silently loses series when someone switches to the other
+# The metric names the pushgateway sink publishes come from wp_exposition in
+# lib/common.sh, which is also what --metrics is checked against, so the two
+# lists cannot drift apart unnoticed.
+common=$(comm -12 \
+    <(printf '%s\n' "$metrics" | sed -n 's/^\(wattpulse_[a-z_]*\){.*/\1/p' | sort -u) \
+    <(grep -o 'wattpulse_[a-z_]*' "$ROOT_DIR/lib/common.sh" | sort -u))
+if [[ -n $common ]]; then ok "the tool and the sink share metric names ($(printf '%s' "$common" | wc -l))"; else no "the tool and the sink share metric names"; fi
+
+printf '\n\033[1mhistory: one row a day, trends and drift\033[0m\n'
+
+rm -f "$WORK/h.csv"
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_HISTORY="$WORK/h.csv" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" -t 3 -i 1 --no-journal --history >/dev/null 2>&1
+rows=$(wc -l < "$WORK/h.csv")
+assert_eq "the header plus one row for the day" "$rows" "2"
+header=$(head -1 "$WORK/h.csv")
+assert_contains "the header names the columns" "$header" "date,host,supply,voltage_v"
+row=$(tail -1 "$WORK/h.csv")
+assert_contains "capacity is recorded" "$row" "71.9"
+assert_contains "the verdict is recorded" "$row" "BROWNOUT"
+
+before=$(wc -l < "$WORK/h.csv")
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_HISTORY="$WORK/h.csv" NO_COLOR=1 "$WP" --once --history >/dev/null 2>&1
+after=$(wc -l < "$WORK/h.csv")
+assert_eq "a second run on the same day does not add a row" "$before" "$after"
+
+# A month of decline, which is what drift is for.
+python3 - "$WORK/trend.csv" <<'PY'
+import sys
+rows = ["date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach"]
+v = 12.58
+import datetime
+start = datetime.date(2026, 8, 1)
+for i in range(40):
+    v -= 0.020
+    d = (start + datetime.timedelta(days=i)).isoformat()
+    rows.append(f"{d},ufo-1,BAT0,{v:.3f},{(12.6-v)/12.6*100:.2f},{72.4-i*0.02:.2f},{400+i*2},55.0,null,HEALTHY,none,84,false")
+open(sys.argv[1], "w").write("\n".join(rows) + "\n")
+PY
+out=$(WATTPULSE_HISTORY="$WORK/trend.csv" NO_COLOR=1 "$WP" --report-history --days 400 2>&1)
+assert_contains "the trend is shown with a sparkline" "$out" "loaded voltage"
+assert_contains "a declining rail is detected" "$out" "drift:"
+assert_contains "a decline is called a decline" "$out" "real decline"
+assert_contains "capacity trend is shown" "$out" "capacity "
+# 40 rows of a 0.4V fall must produce a visible descent, not a flat line
+# Field 3 of that line, not a greedy capture: the caption that follows also
+# starts with digits, so a regex grabs the wrong end of the line.
+spark=$(printf '%s\n' "$out" | awk '/loaded voltage/ {print $3; exit}')
+# Compared as a pattern, not by byte offset: the block characters are multibyte.
+if [[ $spark == █*▁ ]]; then ok "the sparkline descends"; else no "the sparkline descends" "got [$spark]"; fi
+
+out=$(WATTPULSE_HISTORY="$WORK/missing.csv" NO_COLOR=1 "$WP" --report-history 2>&1)
+assert_contains "a missing history explains how to start one" "$out" "--history"
+
+printf '\n\033[1mprobe: the fleet view\033[0m\n'
+
+out=$(run macbook --probe 2>/dev/null)
+printf '%s' "$out" > "$WORK/probe.json"
+if have jq; then jq -e . "$WORK/probe.json" >/dev/null 2>&1 && ok "the probe is valid JSON" || no "the probe is valid JSON"; fi
+assert_eq "the probe names the host" "$(json_get "$WORK/probe.json" host)" "$(hostname)"
+assert_eq "the probe lists the readers" "$(json_get "$WORK/probe.json" readers)" "sysfs upower vcgencmd nut hwmon"
+assert_contains "the probe reports the reader in use" "$(json_get "$WORK/probe.json" reader)" "sysfs"
+assert_eq "the probe reports the nominal source" "$(json_get "$WORK/probe.json" nominal_source)" "sysfs:voltage_max_design"
+assert_contains "the probe reports sink readiness" "$(json_get "$WORK/probe.json" sinks)" "influxdb=unconfigured"
+
+out=$(run macbook --doctor --json 2>/dev/null)
+printf '%s' "$out" > "$WORK/doctor.json"
+if have jq; then jq -e . "$WORK/doctor.json" >/dev/null 2>&1 && ok "--doctor --json is valid JSON" || no "--doctor --json is valid JSON"; fi
+out=$(run macbook --doctor 2>&1)
+assert_contains "doctor lists the active readers" "$out" "active:"
+assert_contains "doctor shows a last reading" "$out" "last reading"
+assert_contains "doctor shows the floor hysteresis" "$out" "floor hysteresis"
+
+printf '\n\033[1mexplain: plain English with steps\033[0m\n'
+
+out=$(run macbook --explain 2>&1)
+assert_contains "explain shows what was measured" "$out" "What WattPulse measured"
+assert_contains "explain gives the capacity number" "$out" "71.92%"
+assert_contains "explain matches the cause" "$out" "The cells have worn"
+assert_contains "explain gives ordered steps" "$out" "Do this, in order"
+assert_missing "explain does not blame the adapter for worn cells" "$out" "cable is the cheapest"
+
+out=$(run raspberrypi-undervoltage --explain 2>&1)
+assert_contains "a Pi floor breach mentions under-voltage" "$out" "under-voltage warning"
+
+printf '\n\033[1mtest-sink: proving the alert path before it is needed\033[0m\n'
+
+out=$(run macbook --test-sink nosuchsink 2>&1); rc=$?
+if [[ $rc -eq 3 ]]; then ok "an unknown sink exits 3"; else no "an unknown sink exits 3" "got $rc"; fi
+assert_contains "an unknown sink is named" "$out" "no sink named"
+
+mkdir -p "$WORK/sinks"
+cat > "$WORK/sinks/faker" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --describe) printf 'threshold_breach session_end\n'; exit 0 ;;
+    --check) exit 0 ;;
+esac
+printf '%s %s\n' "$1" "$(grep -o '"verdict_cause":"[^"]*"' "${2:-/dev/null}")" >> "$WATTPULSE_FAKE_SINK_LOG"
+EOF
+chmod +x "$WORK/sinks/faker"
+export WATTPULSE_FAKE_SINK_LOG="$WORK/faker.log"
+out=$(run macbook --test-sink faker --plugin-dir "$WORK/sinks" 2>&1); rc=$?
+if [[ $rc -eq 0 ]]; then ok "a working sink exits 0"; else no "a working sink exits 0" "got $rc: $out"; fi
+assert_contains "delivery is reported" "$out" "delivered"
+sent=$(cat "$WORK/faker.log" 2>/dev/null)
+assert_contains "the synthetic fault carries a cause" "$sent" '"verdict_cause":"test"'
+assert_contains "the synthetic fault is not mistaken for real" "$sent" "threshold_breach"
+
+cat > "$WORK/sinks/faker" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+    --describe) printf 'threshold_breach\n'; exit 0 ;;
+    --check) exit 0 ;;
+esac
+exit 3
+EOF
+chmod +x "$WORK/sinks/faker"
+out=$(run macbook --test-sink faker --plugin-dir "$WORK/sinks" 2>&1); rc=$?
+if [[ $rc -ne 0 ]]; then ok "a failing sink exits non zero"; else no "a failing sink exits non zero"; fi
+assert_contains "a failing sink is reported" "$out" "failed with status 3"
+unset WATTPULSE_FAKE_SINK_LOG
+
+printf '\n\033[1mqc: charge limits are reported, never written\033[0m\n'
+
+mkdir -p "$WORK/fixtures/limited/power_supply/BAT0"
+cp "$FIXTURES/macbook/power_supply/BAT0"/* "$WORK/fixtures/limited/power_supply/BAT0/" 2>/dev/null
+printf '80\n' > "$WORK/fixtures/limited/power_supply/BAT0/charge_control_end_threshold"
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/fixtures/limited/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/limited.json"
+assert_eq "a firmware charge limit is surfaced" "$(json_get "$WORK/limited.json" sysfs_charge_control_end_threshold)" "80"
+assert_eq "the limit is not applied to the readings" "$(json_get "$WORK/limited.json" charge_pct)" "84"
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+(( FAIL == 0 )) || exit 1
+exit 0

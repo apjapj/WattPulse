@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# WattPulse: Journal watcher, payload assembly and plugin sink dispatch.
+# WattPulse: Journal watcher, event capture and classification.
+# Sourced by wattpulse.sh, never executed directly. Shares its global state.
+#
+# shellcheck disable=SC2034
+# The whole module split runs on one set of globals: a variable assigned here is
+# read by a different file, which shellcheck cannot see without -x. Every SC2034
+# in this file is therefore a false positive, so the check is disabled for the
+# file rather than with a growing list of line level exceptions.
 # Sourced by wattpulse.sh, never executed directly. Shares its global state.
 
 # ---------------------------------------------------------------------------
@@ -108,6 +115,18 @@ kv() { KV+=("\"$1\":$2"); }
 kvs() { KV+=("\"$1\":\"$(json_escape "$2")\""); }
 kvb() { KV+=("\"$1\":$2"); }
 
+# Context comes from the readers as strings, since a reader may report "unknown"
+# for the same key. Anything numeric is emitted unquoted so a database or a
+# dashboard does not have to guess the type.
+kvc() {
+    local value=$2
+    if [[ $value =~ ^-?[0-9]+(\.[0-9]+)?$ ]]; then
+        KV+=("\"$1\":$value")
+    else
+        KV+=("\"$1\":\"$(json_escape "$value")\"")
+    fi
+}
+
 
 
 bp_or_null() {
@@ -135,8 +154,8 @@ build_payload() {
     kvs verdict_cause "$VERDICT_CAUSE"
     kv duration_s "$elapsed"
 
-    kvs supply "${BAT_SUPPLY:-${UPOWER_BAT:-}}"
-    kvs source "$( [[ -n $BAT_SUPPLY ]] && printf 'sysfs' || printf 'upower' )"
+    kvs supply "${PS_SUPPLY_NAME:-}"
+    kvs source "${PS_PRIMARY_READER:-}"
     kvs state "$PS_STATE"
     kvb on_ac "$( [[ ${PS_ONLINE:-0} == 1 ]] && printf 'true' || printf 'false' )"
 
@@ -171,6 +190,21 @@ build_payload() {
     kv samples_load "$SAMPLE_COUNT_LOAD"
     kvb stressed "$( [[ -n $STRESS_PID ]] && printf 'true' || printf 'false' )"
 
+    # Everything the readers contributed beyond the primary rail. Keys are sorted
+    # so the payload is stable between samples, which matters for anyone diffing
+    # two readings by eye.
+    local key
+    if (( ${#PS_CTX_OUT[@]} > 0 )); then
+        while IFS= read -r key; do
+            [[ -n $key ]] && kvc "$key" "${PS_CTX_OUT[$key]}"
+        done < <(printf '%s\n' "${!PS_CTX_OUT[@]}" | sort)
+    fi
+    kv adapter_w "$(jint "$(wp_ctx_get sysfs_adapter_w)")"
+    case "$ON_BATTERY" in
+        0|1) kvb on_battery "$ON_BATTERY" ;;
+        *)   kv on_battery null ;;
+    esac
+
     kv events_total "$EVENT_TOTAL"
     kv ev_undervoltage "${EVENT_KINDS[undervoltage]:-0}"
     kv ev_connection "${EVENT_KINDS[connection]:-0}"
@@ -193,7 +227,7 @@ build_payload() {
 # ---------------------------------------------------------------------------
 plugin_dirs() {
     [[ -n $WATTPULSE_PLUGIN_DIR ]] && printf '%s\n' "$WATTPULSE_PLUGIN_DIR"
-    printf '%s\n' "$SELF_DIR/plugins" "$HOME/.config/wattpulse/plugins"
+    printf '%s\n' "$LIB_ROOT/plugins" "$HOME/.config/wattpulse/plugins"
 }
 
 resolve_plugin() {
@@ -316,15 +350,85 @@ emit_fault_if_needed() {
     return 0
 }
 
+declare -A LAST_ALERT_AT=()
+alert_allowed() { # alert_allowed <event> : honour WATTPULSE_ALERT_COOLDOWN_S
+    local event=$1 now last
+    now=$(date +%s)
+    last=${LAST_ALERT_AT[$event]:-0}
+    if (( last > 0 && now - last < WATTPULSE_ALERT_COOLDOWN )); then
+        return 1
+    fi
+    LAST_ALERT_AT[$event]=$now
+    return 0
+}
+
 emit_threshold() {
     local label=${1:-threshold}
     FLOOR_LABEL=$label
+    alert_allowed threshold_breach || return 0
     emit_payload threshold_breach
 }
 
 FLOOR_LABEL=""
 emit_recovered() {
     emit_payload recovered
+}
+
+# ---------------------------------------------------------------------------
+# exposition_text: Prometheus exposition built from the globals, for
+# --metrics. Deliberately not built from the JSON payload: the tool already holds
+# every value, so this costs no fork and works on a run that produces no JSON at
+# all. The metric list mirrors wp_exposition in lib/common.sh, which the
+# pushgateway sink uses when it does have a payload file; tests assert the two
+# lists agree so they cannot drift.
+# ---------------------------------------------------------------------------
+exposition_text() {
+    local event=${1:-sample} host out
+    host=$(hostname_s)
+    out="wattpulse_info{host=\"$host\",verdict=\"$VERDICT\"} 1"
+    if (( SAMPLE_COUNT > 0 )); then
+        out+=$'\n'"wattpulse_voltage_v{host=\"$host\"} $(jdec "$LAST_VOLT_UV" 1000000 3)"
+        out+=$'\n'"wattpulse_voltage_min_v{host=\"$host\"} $(jdec "$MIN_V_UV" 1000000 3)"
+        out+=$'\n'"wattpulse_voltage_max_v{host=\"$host\"} $(jdec "$MAX_V_UV" 1000000 3)"
+        out+=$'\n'"wattpulse_voltage_nominal_v{host=\"$host\"} $(jdec "${NOMINAL_V_UV:-0}" 1000000 3)"
+        out+=$'\n'"wattpulse_voltage_floor_v{host=\"$host\"} $(jdec "$(floor_volt)" 1000000 3)"
+        out+=$'\n'"wattpulse_sag_pct{host=\"$host\"} $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
+        out+=$'\n'"wattpulse_sag_loaded_pct{host=\"$host\"} $(sag_loaded_pct)"
+        out+=$'\n'"wattpulse_sag_idle_pct{host=\"$host\"} $(sag_idle_pct)"
+        $HAVE_PCT && out+=$'\n'"wattpulse_charge_pct{host=\"$host\"} $LAST_PERC"
+        [[ -n $PS_POWER_MW ]] && out+=$'\n'"wattpulse_power_w{host=\"$host\"} $(jdec "$PS_POWER_MW" 1000 3)"
+        [[ -n ${PS_HEALTH_PCT:-} ]] && out+=$'\n'"wattpulse_health_pct{host=\"$host\"} $(bp_str "$PS_HEALTH_PCT")"
+        $FLOOR_BREACH && out+=$'\n'"wattpulse_floor_breach{host=\"$host\"} 1"
+        out+=$'\n'"wattpulse_events_total{host=\"$host\"} $EVENT_TOTAL"
+        out+=$'\n'"wattpulse_samples{host=\"$host\"} $SAMPLE_COUNT"
+    fi
+    out+=$'\n'"wattpulse_event_info{host=\"$host\",event=\"$event\"} 1"
+    printf '%s' "$out"
+}
+
+# Prometheus exposition text, for the node_exporter textfile collector.
+#
+# This is deliberately not an HTTP listener. A bash socket loop serving /metrics
+# would mean a port, an auth surface and a second daemon to keep alive, all to
+# publish a file. node_exporter already exposes the file over HTTP with staleness
+# handled by mtime, which is the idiomatic way to get bash exported metrics into
+# Prometheus, and it scrapes live gauges that the Pushgateway handles awkwardly.
+write_metrics() {
+    local file=$1 event=${2:-sample}
+    [[ $file == "-" ]] && return 0
+    local tmp text
+    tmp=$(mktemp "${file}.XXXXXX" 2>/dev/null) || { warn "cannot write $file"; return 1; }
+    # Written to a temporary file and renamed, so a scrape never sees a half
+    # written document and node_exporter never reports a parse error.
+    text=$(exposition_text "$event")
+    if printf '%s\n' "$text" > "$tmp"; then
+        mv -f "$tmp" "$file"
+    else
+        rm -f "$tmp"
+        warn "cannot write metrics to $file"
+        return 1
+    fi
+    return 0
 }
 
 # One JSON object per sample, for collectors that tail a file (Vector,

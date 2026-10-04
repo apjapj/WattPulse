@@ -109,10 +109,14 @@ WATTPULSE_HTTP_TIMEOUT=10
 #WATTPULSE_SLACK_WEBHOOK=
 #WATTPULSE_DISCORD_WEBHOOK=
 
-# MQTT.
+# MQTT. Home Assistant discovery is published by default: each host appears as one
+# device with a sensor per measurement, no YAML. Set DISCOVER=0 for plain MQTT.
 #WATTPULSE_MQTT_HOST=
 #WATTPULSE_MQTT_PORT=1883
 #WATTPULSE_MQTT_TOPIC=wattpulse/hostname
+#WATTPULSE_MQTT_DISCOVER=1
+#WATTPULSE_MQTT_PREFIX=homeassistant
+#WATTPULSE_MQTT_RETAIN=1
 
 # Healthchecks.io and Uptime Kuma push monitors.
 #WATTPULSE_HEALTHCHECKS_URL=

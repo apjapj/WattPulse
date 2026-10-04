@@ -4,6 +4,95 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.1.0
+
+Hardware support through a reader layer, and the monitoring pieces that were
+missing: a fleet probe, a Prometheus file, MQTT discovery, and a history that
+catches a dying supply before it browns out.
+
+### Added
+
+- Reader layer, `lib/readers/`, with a two function contract per device.
+  Supporting new hardware now means dropping a file in that directory: no other
+  file changes. Readers: `sysfs` and `upower` moved out of the core, plus
+  `vcgencmd` (Raspberry Pi throttle and under-voltage flags), `nut` (UPS input
+  voltage, load, runtime, on-battery state, and apcupsd) and `hwmon`
+  (motherboard 12V and 5V rails with their published max and critical limits).
+  `WATTPULSE_READER_ORDER` forces the order.
+- Verdict causes beyond sag and capacity: `adapter_undersized`,
+  `undervoltage_flag` for a Pi publishing no rail, and `mains_unstable` for a UPS
+  on battery. Each has its own advice in the summary and in `--explain`.
+- Charger adequacy: the adapter rating is read from `voltage_max` times
+  `current_max` where the driver publishes both, and a machine that is on mains,
+  under load, and still discharging is reported as `adapter_undersized`.
+- `--metrics FILE` writes Prometheus exposition text for the node_exporter
+  textfile collector, atomically, every sample. Deliberately not an HTTP listener:
+  node_exporter already serves the file with staleness from its mtime, so there
+  is no port and no second daemon.
+- MQTT Home Assistant auto-discovery: retained discovery config turns each host
+  into one device with a sensor per measurement, a `problem` binary sensor, a
+  `verdict` enum sensor and a last-event sensor, with availability through a last
+  will so a machine that stops reporting goes unavailable instead of sitting at
+  its last healthy value. No YAML, no restart.
+- `--history` appends one row a day, and `--report-history` prints the table,
+  trend sparklines and the drift of median loaded voltage against earlier
+  readings. History is only written when asked for, never as a side effect.
+- `--explain` turns the verdict into plain English with steps to take, in order.
+- `--test-sink NAME` sends a synthetic fault to one sink and reports whether it
+  was delivered, so an alert path can be proven before it is needed.
+- `--probe` and `--doctor --json`: a hardware profile as JSON, for seeing across
+  a fleet which machines only report upower, which have no nominal voltage and
+  which read hwmon.
+- Floor hysteresis: `WATTPULSE_FLOOR_HYSTERESIS` samples, default 2, so a rail
+  that dips for one sample no longer raises and clears an alert. The first sample
+  of a session always counts, so a one shot check still calls a machine below its
+  limit a fault.
+- `WATTPULSE_ALERT_COOLDOWN`, default 900 seconds, across alert kinds.
+- Charge limit detection: `charge_control_end_threshold` is surfaced as context.
+  Reported, never written: setting it needs root and is a policy decision, not a
+  diagnosis.
+- Reader context appears in the payload, the dashboard, `--doctor` and
+  `--explain`, including every rail on a hwmon machine.
+- Packaging: `make install`, `make install-units`, four systemd units, a man page
+  and shell completion that completes sink and reader names from disk.
+- A Grafana dashboard with a supplies table sorted worst first by load sag.
+- Two more test suites: `tests/readers` for each reader against a fixture, and
+  `tests/features` for the verdict rules, hysteresis, history, exposition text,
+  discovery payloads and the setup helpers. 226 checks in total.
+
+### Fixed
+
+- A value-less flag with an inner `shift` consumed the following argument, so
+  `--once --config FILE` silently dropped `--config`. Six flags added since v4.0.0
+  had the same bug and are fixed.
+- `if $VAR` with an unset `VAR` runs the null command, which succeeds, so the
+  branch was always taken. Only reachable for a flag that carries a value.
+- The reader lookup and the context storage used different key separators, so
+  every context lookup missed and a UPS on battery was reported healthy.
+- The context accumulator clobbered the shared reading variable before using it,
+  so an hwmon rail read as 0V and no hwmon machine could be measured at all.
+- A bare `local x` leaves the variable unset rather than empty, which is fatal
+  under `set -u` on first reference.
+- `NOMINAL_SOURCE` was assigned inside a command substitution subshell and so was
+  always lost, which is why `--doctor` could not say where a nominal voltage came
+  from.
+- The adapter rating was computed in milliwatts and labelled as watts.
+- The verdict was not refreshed when a sample was recorded, so the history row
+  and any sink reading before the first dashboard render saw the previous
+  sample's verdict.
+- A machine whose only power signal is context, such as a Pi with no rail
+  published, was reported as having nothing to measure.
+- `bp_str` printed negative basis points as `-2.-40`, because bash leaves the
+  remainder of a negative division negative.
+- The history report read the CSV one column short, so every field after the host
+  was shifted by one.
+- The trend sparkline truncated to whole units, turning a 0.4V decline into a
+  flat line.
+- A missing `lib/` next to the tool was the only layout accepted, so an
+  installed copy could not find its own libraries.
+- `make lint` failed after the module split, because shellcheck cannot see a
+  variable assigned in one file and read in another.
+
 ## 4.0.0
 
 A rewrite of the sampling and reporting core, plus a plugin system for external

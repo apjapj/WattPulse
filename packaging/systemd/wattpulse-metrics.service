@@ -1,0 +1,25 @@
+# Prometheus exposition for the node_exporter textfile collector.
+#
+# This is a file writer, not a server: node_exporter already serves the file over
+# HTTP with staleness handled by its mtime, so there is no port, no listener and
+# nothing extra to keep alive.
+
+[Unit]
+Description=WattPulse metrics for node_exporter
+Documentation=file:///usr/local/share/doc/wattpulse/README.md
+After=multi-user.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wattpulse --quiet -t 0 -i 15 --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom --no-history --no-journal
+Restart=on-failure
+RestartSec=60
+Environment=WATTPULSE_JOURNAL_SUDO=
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/node_exporter/textfile_collector
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

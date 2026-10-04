@@ -7,11 +7,25 @@
 #   WATTPULSE_MQTT_TOPIC   default wattpulse/<host>
 #   WATTPULSE_MQTT_USER    optional
 #   WATTPULSE_MQTT_PASS    optional
-#   WATTPULSE_MQTT_RETAIN  set to 1 to retain the retained state message
+#   WATTPULSE_MQTT_RETAIN  set to 1 to retain the state messages (1 by default)
 #   WATTPULSE_MQTT_SAMPLES set to 1 to publish every sample
+#   WATTPULSE_MQTT_DISCOVER set to 1 to publish Home Assistant discovery config,
+#                          1 by default. Set 0 for a plain MQTT setup.
+#   WATTPULSE_MQTT_PREFIX  discovery topic prefix, default homeassistant
 #
-# Requires mosquitto_pub. The JSON payload is published on <topic>/payload and
-# a single word state on <topic>/state, which is what MQTT discovery expects.
+# Requires mosquitto_pub.
+#
+# Two topics per event, plus one per entity when discovery is on:
+#
+#   <topic>/state            one word, the verdict in lower case. This is what
+#                            Home Assistant binary sensors and automations read
+#   <topic>/payload          the full JSON, for anything that wants detail
+#   <topic>/event            the event name
+#
+# With discovery on, each host appears in Home Assistant as one device with a
+# sensor per measurement, no YAML and no restart. Availability uses a last will,
+# so a laptop that stops reporting goes unavailable rather than sitting at its
+# last value looking healthy, which is the failure mode that matters.
 set -uo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib/common.sh"
 
@@ -38,15 +52,157 @@ event=${1:-unknown}
 port=${WATTPULSE_MQTT_PORT:-1883}
 host=$(wp_field "$payload" host)
 topic=${WATTPULSE_MQTT_TOPIC:-wattpulse/${host:-unknown}}
+retain=${WATTPULSE_MQTT_RETAIN:-1}
+discover=${WATTPULSE_MQTT_DISCOVER:-1}
+disc_prefix=${WATTPULSE_MQTT_PREFIX:-homeassistant}
 
 args=(-h "$WATTPULSE_MQTT_HOST" -p "$port" -q 1)
 [[ -n ${WATTPULSE_MQTT_USER:-} ]] && args+=(-u "$WATTPULSE_MQTT_USER" -P "${WATTPULSE_MQTT_PASS:-}")
-[[ -n ${WATTPULSE_MQTT_RETAIN:-} ]] && args+=(-r)
+[[ $retain != 0 ]] && args+=(-r)
 
 verdict=$(wp_field "$payload" verdict)
 state=${verdict:-unknown}
 state=${state,,}
 
-mosquitto_pub "${args[@]}" -t "$topic/state" -m "$state"
-mosquitto_pub "${args[@]}" -t "$topic/event" -m "$event"
-mosquitto_pub "${args[@]}" -t "$topic/payload" -m "$(tr -d '\n' < "$payload")"
+pub() { # pub <topic> <message>
+    if [[ $retain != 0 ]]; then
+        mosquitto_pub "${args[@]}" -t "$1" -m "$2"
+    else
+        mosquitto_pub "${args[@]}" -R -t "$1" -m "$2"
+    fi
+}
+
+# ---------------------------------------------------------------------------
+# Home Assistant discovery.
+#
+# One sensor per measurement, each with its own unit, icon and state class, so the
+# HA history database records them properly and the energy dashboard can use them.
+# The discovery payload is a JSON object per entity on a topic Home Assistant
+# polls; retained, so it survives a broker restart.
+# ---------------------------------------------------------------------------
+publish_discovery() {
+    [[ $discover != 0 ]] || return 0
+
+    local base="wattpulse_${host//[^a-zA-Z0-9_-]/_}"
+    local unique
+    unique=$(printf '%s' "$host" | md5sum 2>/dev/null | cut -c1-8)
+    [[ -n $unique ]] || unique=${host//[^a-zA-Z0-9_-]/_}
+    local dev_id="wattpulse_${unique}"
+
+    # One combined state message carries every value, so each entity is a cheap
+    # lookup in Home Assistant's template rather than its own topic.
+    #
+    # The pairs are "state_key:payload_key" rather than stripping a prefix: the
+    # payload names things in engineering units (voltage_v, sag_pct) and the
+    # state keys are Home Assistant's, so guessing one from the other is how
+    # half the entities end up empty.
+    local -a pairs=(
+        "voltage:voltage_v"
+        "voltage_min:voltage_min_v"
+        "sag:sag_pct"
+        "sag_loaded:sag_loaded_pct"
+        "sag_idle:sag_idle_pct"
+        "health:health_pct"
+        "cycles:cycles"
+        "power:power_w"
+        "charge:charge_pct"
+        "events:events_total"
+        "floor:voltage_floor_v"
+        "adapter:adapter_w"
+    )
+    # Text values keep the state_ prefix too, so every value_template in the
+    # discovery payloads below can use the same {{ value_json.state_* }} shape.
+    local -a texts=(
+        "state_reason:verdict_reason"
+        "state_cause:verdict_cause"
+        "state_supply:supply"
+        "state_name:state"
+    )
+
+    local state_json='{' suffix value first=1 pair
+    for pair in "${pairs[@]}"; do
+        suffix=state_${pair%%:*}
+        value=$(wp_field "$payload" "${pair##*:}")
+        [[ -n $value && $value != null ]] || continue
+        if (( first )); then first=0; else state_json+=','; fi
+        state_json+="\"$suffix\":$value"
+    done
+    for pair in "${texts[@]}"; do
+        suffix=${pair%%:*}
+        value=$(wp_field "$payload" "${pair##*:}")
+        [[ -n $value && $value != null ]] || continue
+        if (( first )); then first=0; else state_json+=','; fi
+        state_json+="\"$suffix\":\"$(wp_json_escape "$value")\""
+    done
+    if (( first )); then first=0; fi
+    state_json+=",\"state\":\"$(wp_json_escape "$state")\""
+
+    # binary sensor value for problems, the thing automations trigger on
+    local problem=true
+    [[ $verdict == HEALTHY ]] && problem=false
+    state_json+=",\"state_problem\":$problem"
+    state_json+='}'
+
+    ha_sensor() { # ha_sensor <suffix> <name> <unit> <icon> <state_class> [requires]
+        local suffix=$1 name=$2 unit=$3 icon=$4 sclass=$5 requires=${6:-}
+        # An entity whose value never arrives is an entity that sits at unknown
+        # forever, so a value we know can be absent is not published at all.
+        if [[ -n $requires ]]; then
+            local v; v=$(wp_field "$payload" "$requires")
+            [[ -n $v && $v != null ]] || return 0
+        fi
+        local cfg="\"name\":\"$name\",\"unique_id\":\"${dev_id}_${suffix}\""
+        cfg+=",\"state_topic\":\"$topic/state\""
+        cfg+=",\"value_template\":\"{{ value_json.state_${suffix} }}\""
+        cfg+=",\"availability_topic\":\"$topic/availability\""
+        cfg+=",\"payload_available\":\"online\",\"payload_not_available\":\"offline\""
+        cfg+=",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\",\"sw_version\":\"$(wp_field "$payload" version)\"}"
+        [[ -n $unit ]] && cfg+=",\"unit_of_measurement\":\"$unit\""
+        [[ -n $icon ]] && cfg+=",\"icon\":\"$icon\""
+        [[ -n $sclass ]] && cfg+=",\"state_class\":\"$sclass\""
+        pub "$disc_prefix/sensor/${base}_${suffix}/config" "{$cfg}"
+    }
+
+    ha_sensor voltage    "Supply voltage"    "V"    "mdi:flash"        measurement
+    ha_sensor sag        "Sag"               "%"    "mdi:chart-bell-curve" measurement
+    ha_sensor sag_loaded "Sag under load"    "%"    "mdi:weight"       measurement
+    ha_sensor health     "Battery capacity"  "%"    "mdi:battery"      measurement
+    ha_sensor cycles     "Charge cycles"     ""     "mdi:battery-sync"  measurement
+    ha_sensor power      "Power draw"        "W"    "mdi:flash-outline" measurement
+    ha_sensor charge     "Charge"            "%"    "mdi:battery-charging" measurement
+    ha_sensor events     "Power events"      ""     "mdi:alert"        measurement
+    ha_sensor adapter    "Adapter rating"    "W"    "mdi:power-plug"   measurement adapter_w
+
+    # binary sensor: the one an automation watches
+    pub "$disc_prefix/binary_sensor/${base}_problem/config" \
+        "{\"name\":\"Power problem\",\"unique_id\":\"${dev_id}_problem\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_problem }}\",\"payload_on\":\"true\",\"payload_off\":\"false\",\"device_class\":\"problem\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+
+    # enum sensor: the verdict, so Home Assistant shows which fault it is
+    pub "$disc_prefix/sensor/${base}_verdict/config" \
+        "{\"name\":\"Verdict\",\"unique_id\":\"${dev_id}_verdict\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state }}\",\"options\":[\"healthy\",\"brownout\",\"intermittent\",\"unknown\"],\"icon\":\"mdi:stethoscope\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+
+    # last event, useful for automations that react to what changed
+    pub "$disc_prefix/sensor/${base}_last_event/config" \
+        "{\"name\":\"Last event\",\"unique_id\":\"${dev_id}_last_event\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_reason }}\",\"icon\":\"mdi:message-alert\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+
+    # The last will is what makes a dead machine show as unavailable rather than
+    # frozen at its last healthy value. Registered once, retained.
+    mosquitto_pub "${args[@]:0:$((${#args[@]} - 1))}" \
+        -t "$topic/availability" -m offline -q 1 \
+        --will-topic "$topic/availability" --will-payload offline 2>/dev/null || true
+
+    STATE_JSON=$state_json
+    return 0
+}
+
+STATE_JSON=""
+publish_discovery
+[[ -n $STATE_JSON ]] && state_json=$STATE_JSON || state_json=$(printf '{"state":"%s"}' "$state")
+
+# Home Assistant reads the JSON state; a plain subscriber gets the word on
+# <topic>/verdict so a shell script or an ESPHome node does not have to parse.
+pub "$topic/availability" "online"
+pub "$topic/state" "$state_json"
+pub "$topic/verdict" "$state"
+pub "$topic/event" "$event"
+pub "$topic/payload" "$(tr -d '\n' < "$payload")"

@@ -1,6 +1,13 @@
 #!/usr/bin/env bash
 # WattPulse: Help, argument parsing, configuration, --doctor and --selftest.
 # Sourced by wattpulse.sh, never executed directly. Shares its global state.
+#
+# shellcheck disable=SC2034
+# The whole module split runs on one set of globals: a variable assigned here is
+# read by a different file, which shellcheck cannot see without -x. Every SC2034
+# in this file is therefore a false positive, so the check is disabled for the
+# file rather than with a growing list of line level exceptions.
+# Sourced by wattpulse.sh, never executed directly. Shares its global state.
 
 # ---------------------------------------------------------------------------
 # Help.
@@ -32,8 +39,21 @@ OUTPUT:
   -l, --log-file         Save a timestamped text log of the session.
   -o, --report FILE      Write a JSON report at the end ("-" for stdout).
       --jsonl FILE       Stream one JSON object per sample ("-" for stdout).
+      --metrics FILE     Write Prometheus text for the node_exporter
+                         textfile collector, atomically, every sample.
       --no-color         Disable ANSI colour.
       --quiet            Log lines only, no dashboard (for systemd or cron).
+
+HISTORY:
+      --history          Append one row a day to the health history.
+      --no-history       Never write history, even if configured to.
+      --report-history   Print the history table, trend sparklines and drift.
+      --days N           Window for --report-history (default 90).
+
+DIAGNOSIS AND SETUP:
+      --explain          Plain English verdict with steps to take, then exit.
+      --probe            Hardware profile as JSON, for comparing a fleet.
+      --test-sink NAME   Send a synthetic fault to one sink and report delivery.
 
 EXTERNAL MONITORING:
       --plugins "A B"    Enable sinks by name, for example: "influxdb ntfy".
@@ -42,8 +62,9 @@ EXTERNAL MONITORING:
       --list-plugins     List available sinks with their subscription lists.
 
 DIAGNOSTICS:
-      --doctor           Report hardware, tools, config and sink status.
+      --doctor           Report hardware, readers, tools, config and sink status.
       --selftest         Run internal arithmetic and parsing checks.
+      -j, --json          With --doctor, print the same report as JSON.
 
 VOLTAGE "FLOOR" REFERENCE:
   Model                Typical Full | Critical Floor | Recommended
@@ -65,6 +86,21 @@ DIAGNOSTIC LOGIC:
      connector pins, a cracked cable, or a failing DC port.
   3. CAPACITY: full charge measured against the design capacity. Below
      WATTPULSE_HEALTH_WARN_PCT the cells, not the adapter, are the problem.
+
+VERDICT CAUSES (the verdict_cause field, and what --explain says about each):
+  sag                 the rail collapses under load
+  adapter_undersized  on mains, under load, yet still discharging
+  capacity            cells worn against design capacity
+  floor               below the rail's own critical limit
+  undervoltage_flag   the firmware reports under-voltage now, no rail to compare
+  mains_unstable      a UPS is on battery, so the input is not holding
+  connection          power state changed with the voltage steady
+
+READERS:
+  Every source of truth is a reader in lib/readers. Dropping a file in adds
+  hardware support with no change anywhere else. WATTPULSE_READER_ORDER forces
+  the order, for example "nut sysfs" to prefer a UPS over a laptop battery.
+  Readers: sysfs, upower, vcgencmd (Pi throttle flags), nut (UPS), hwmon (rails).
 
 EXIT CODES:
   0 healthy   1 fault (brownout or capacity)   2 intermittent connection
@@ -105,6 +141,15 @@ parse_args() {
             -l|--log-file) SAVE_LOG=true ;;
             -o|--report) need_value "$1" "${2:-}"; REPORT_FILE=$2; shift ;;
             --jsonl) need_value "$1" "${2:-}"; JSONL_TARGET=$2; shift ;;
+            --metrics) need_value "$1" "${2:-}"; METRICS_FILE=$2; shift ;;
+            --history) HISTORY_FILE=${WATTPULSE_HISTORY:-} ;;
+            --no-history) HISTORY_FILE=/dev/null ;;
+            --explain) EXPLAIN_ONLY=true ;;
+            --report-history) REPORT_HISTORY=true ;;
+            --days) need_value "$1" "${2:-}"
+                is_uint "$2" || usage_error "--days needs a whole number"
+                HISTORY_DAYS=$2; shift ;;
+            --json|-j) DOCTOR_JSON=true ;;
             --no-color) USE_COLOR=false; NO_COLOR=1 ;;
             --quiet) SHOW_DASHBOARD=false ;;
             --plugins) need_value "$1" "${2:-}"
@@ -118,6 +163,8 @@ parse_args() {
             --no-plugins) PLUGINS_DISABLED=true ;;
             --list-plugins) LIST_PLUGINS=true ;;
             --doctor) DOCTOR=true ;;
+            --probe) DOCTOR=true; DOCTOR_JSON=true ;;
+            --test-sink) need_value "$1" "${2:-}"; TEST_SINK=$2; shift ;;
             --selftest) SELFTEST=true ;;
             --) shift; break ;;
             -*) usage_error "unknown option: $1" ;;
@@ -185,7 +232,82 @@ validate_config() {
 # ---------------------------------------------------------------------------
 # --doctor
 # ---------------------------------------------------------------------------
+# doctor_json: the same report as --doctor, as JSON.
+#
+# This is the fleet view. Point it at a directory of results, or run it over SSH
+# on each machine and paste the output together, and you can see across a fleet
+# which machines only report upower, which have no nominal voltage, and which are
+# the only ones reading hwmon.
+doctor_json() {
+    local json name reader events status
+    KV=()
+    kv schema '"wattpulse/4"'
+    kv kind '"probe"'
+    kvs ts "$(now_iso)"
+    kvs host "$(hostname_s)"
+    kvs version "$WATTPULSE_VERSION"
+    kvs kernel "$(uname -sr)"
+    kvs os "$( . /etc/os-release 2>/dev/null && printf '%s' "${PRETTY_NAME:-unknown}")"
+    kvs config "${CONFIG_LOADED:-}"
+
+    local -a avail=() active=()
+    for name in "${WP_READERS[@]}"; do
+        avail+=("$name")
+        declare -F "reader_${name}_detect" >/dev/null || continue
+        reader_"$name"_detect && active+=("$name")
+    done
+    kvs readers "$(printf '%s' "${avail[*]:-none}")"
+    kvs readers_active "$(printf '%s' "${active[*]:-none}")"
+
+    read_power >/dev/null 2>&1 && record_sample
+    kvs supply "${PS_SUPPLY_NAME:-}"
+    kvs reader "${PS_PRIMARY_READER:-}"
+    kvs source_kind "$( [[ -n $BAT_SUPPLY ]] && printf sysfs || { [[ -n $UPOWER_BAT ]] && printf upower || printf none; } )"
+    kv voltage_v "$(jdec "$PS_VOLT_UV" 1000000 3)"
+    kv voltage_nominal_v "$(jdec "${NOMINAL_V_UV:-0}" 1000000 3)"
+    kv voltage_floor_v "$(jdec "$(floor_volt)" 1000000 3)"
+    kvs nominal_source "${NOMINAL_SOURCE:-unknown}"
+    kv health_pct "$( [[ -n ${PS_HEALTH_PCT:-} ]] && bp_str "$PS_HEALTH_PCT" || printf null )"
+    kv charge_pct "$( $HAVE_PCT && printf '%d' "$LAST_PERC" || printf null )"
+    kvb on_mains "$( [[ ${PS_ONLINE:-0} == 1 ]] && echo true || echo false )"
+    kv adapter_w "$(jint "${ADAPTER_RATED_W:-}")"
+    kv sag_pct "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
+    compute_verdict
+    kvs verdict "$VERDICT"
+    kvs verdict_cause "${VERDICT_CAUSE:-none}"
+
+    # A firmware or UPS signal is the headline on hardware that publishes no rail.
+    local ctx key
+    if (( ${#PS_CTX_OUT[@]} > 0 )); then
+        while IFS= read -r key; do
+            [[ -n $key ]] && kvc "$key" "${PS_CTX_OUT[$key]}"
+        done < <(printf '%s\n' "${!PS_CTX_OUT[@]}" | sort)
+    fi
+
+    local -a sinks=()
+    while IFS=$'\t' read -r name script; do
+        [[ -n $name ]] || continue
+        status=ready
+        timeout "$WATTPULSE_PLUGIN_TIMEOUT" "$script" --check >/dev/null 2>&1 || status=unconfigured
+        sinks+=("$name=$status")
+    done < <(available_plugins)
+    kvs sinks "$(printf '%s' "${sinks[*]:-none}")"
+
+    local -a tools=()
+    for tool in journalctl stress-ng curl jq mosquitto_pub upsc apcaccess vcgencmd node_exporter; do
+        have "$tool" && tools+=("$tool")
+    done
+    kvs tools "$(printf '%s' "${tools[*]:-none}")"
+
+    local IFS=,
+    printf '{%s}\n' "${KV[*]}"
+}
+
 doctor() {
+    if $DOCTOR_JSON; then
+        doctor_json
+        return 0
+    fi
     local tool name script events status
     banner
     printf '\n%s\n' "$WATTPULSE_PROGNAME doctor, v${WATTPULSE_VERSION}"
@@ -215,16 +337,28 @@ doctor() {
         printf '    directory missing (set WATTPULSE_SYSFS_ROOT to override)\n'
     fi
 
-    printf '\n  readers:\n'
+    printf '\n  readers (directory %s):\n' "$WATTPULSE_READER_DIR"
+    printf '    %-28s %s\n' "available:" "${WP_READERS[*]:-none}"
+    printf '    %-28s %s\n' "active:" "${ACTIVE_READERS[*]:-none detected this hardware}"
+    local r detected
+    for r in "${WP_READERS[@]}"; do
+        declare -F "reader_${r}_detect" >/dev/null || continue
+        detected=no
+        reader_"$r"_detect && detected=yes
+        printf '    %-12s %s\n' "$r" "$detected"
+    done
     printf '    %-28s %s\n' "sysfs selected:" "${BAT_SUPPLY:-no}"
     printf '    %-28s %s\n' "upower selected:" "${UPOWER_BAT:-no}"
     printf '    %-28s %s\n' "mains detected:" "$( (( AC_PRESENT )) && echo yes || echo "no online flag" )"
+    printf '    %-28s %s\n' "reader order:" "${WATTPULSE_READER_ORDER:-directory order}"
     if (( ${NOMINAL_V_UV:-0} > 0 )); then
         printf '    %-28s %s (source %s)\n' "nominal voltage:" "$(vformat "$NOMINAL_V_UV")" "${NOMINAL_SOURCE:-derived}"
         printf '    %-28s %s (ratio %s)\n' "critical floor:" "$(vformat "$(floor_volt)")" "$WATTPULSE_FLOOR_RATIO"
     else
         printf '    %-28s unknown\n' "nominal voltage:"
     fi
+    printf '    %-28s %s sample(s) to change state\n' "floor hysteresis:" "$WATTPULSE_FLOOR_HYSTERESIS"
+    printf '    %-28s %s\n' "alert cooldown:" "${WATTPULSE_ALERT_COOLDOWN}s"
 
     printf '\n  tools:\n'
     for tool in journalctl stress-ng curl jq mosquitto_pub timeout pkill tput gsettings xset python3; do
@@ -241,6 +375,28 @@ doctor() {
     printf '    %-28s %s\n' "filter:" "$WATTPULSE_JOURNAL_FILTER"
     printf '    %-28s %s\n' "event log:" "$WATTPULSE_EVENT_LOG"
     printf '    %-28s %s\n' "sink log:" "$WATTPULSE_PLUGIN_LOG"
+
+    # One sample, so "what did it actually read" is answered rather than left to
+    # inference. A failure here is not a doctor failure: the report is the point.
+    reader_read_all >/dev/null 2>&1 && record_sample
+    if (( SAMPLE_COUNT > 0 )); then
+        printf '\n  last reading:\n'
+        printf '    %-28s %s\n' "supply:" "${PS_SUPPLY_NAME:-unknown}"
+        printf '    %-28s %s\n' "voltage:" "$(vformat "$PS_VOLT_UV") (floor $(vformat "$PS_VOLT_FLOOR_UV"))"
+        printf '    %-28s %s\n' "state:" "${PS_STATE:-unknown} mains=${PS_ONLINE:-unknown}"
+        if [[ -n $ADAPTER_RATED_W ]]; then
+            printf '    %-28s rated %s W, %s\n' "adapter:" "$ADAPTER_RATED_W" "$ADAPTER_ADEQUATE"
+        else
+            printf '    %-28s not published by the driver\n' "adapter:"
+        fi
+        if (( ${#PS_CTX_OUT[@]} > 0 )); then
+            local ckey
+            printf '    %-28s\n' "reader context:"
+            for ckey in $(printf '%s\n' "${!PS_CTX_OUT[@]}" | sort); do
+                printf '      %-26s %s\n' "$ckey" "${PS_CTX_OUT[$ckey]}"
+            done
+        fi
+    fi
 
     printf '\n  thresholds:\n'
     printf '    %-28s sag warn %s%%   info %s%%\n' "sag:" "$WATTPULSE_SAG_WARN_PCT" "$WATTPULSE_SAG_INFO_PCT"

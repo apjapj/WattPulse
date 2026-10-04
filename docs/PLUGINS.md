@@ -67,7 +67,8 @@ version           WattPulse version
 verdict           HEALTHY | INTERMITTENT | BROWNOUT | UNKNOWN
 verdict_exit      0, 1, 2 or 3
 verdict_reason    one sentence of plain text
-verdict_cause     floor | capacity | sag | connection, empty when healthy
+verdict_cause     floor | capacity | sag | adapter_undersized |
+                  undervoltage_flag | mains_unstable | connection
 duration_s        seconds since the session started
 supply            sysfs supply name, or the upower device
 source            sysfs | upower
@@ -95,6 +96,12 @@ samples_load      readings taken while the load test ran
 stressed          true while the load test is running
 events_total      kernel events captured
 ev_*              counts per event category
+adapter_w         adapter rating in watts where the driver publishes it
+on_battery        true while a UPS is carrying the load
+reader context    every key the readers contributed, prefixed by reader name:
+                  sysfs_adapter_w, nut_ups_on_battery, nut_ups_runtime_s,
+                  vcgencmd_under_voltage_now, vcgencmd_throttle_reason_now,
+                  hwmon_rail_in0_uv, hwmon_rail_label and so on
 ```
 
 ## Where sinks are searched
@@ -158,6 +165,59 @@ cp mysink /tmp/sinks/ && chmod +x /tmp/sinks/mysink
 MY_CHAT_URL=https://example.invalid/hook \
   ./wattpulse.sh --once --plugin-dir /tmp/sinks --plugins mysink
 ```
+
+## Home Assistant over MQTT
+
+The `mqtt` sink publishes discovery configuration by default, so each host appears
+as one device with a sensor per measurement and no YAML. Set
+`WATTPULSE_MQTT_DISCOVER=0` for a plain MQTT setup.
+
+What it publishes, per host:
+
+| Entity | Type | Field |
+| :--- | :--- | :--- |
+| Supply voltage | sensor, V | `state_voltage` |
+| Sag | sensor, % | `state_sag` |
+| Sag under load | sensor, % | `state_sag_loaded` |
+| Battery capacity | sensor, % | `state_health` |
+| Charge cycles | sensor | `state_cycles` |
+| Power draw | sensor, W | `state_power` |
+| Charge | sensor, % | `state_charge` |
+| Power events | sensor | `state_events` |
+| Adapter rating | sensor, W | `state_adapter`, only when the driver publishes it |
+| Power problem | binary sensor | `state_problem` |
+| Verdict | enum sensor | `state`, one of healthy, brownout, intermittent, unknown |
+| Last event | sensor | `state_reason` |
+
+Topics:
+
+```
+<topic>/state         one JSON object with every value, retained
+<topic>/verdict       one word, the verdict, for a shell script or ESPHome
+<topic>/event         the event name
+<topic>/payload       the full payload
+<topic>/availability  online, with a last will of offline
+```
+
+Availability is the part that matters. A machine that stops running WattPulse
+publishes its last will and goes **unavailable**, instead of sitting at its last
+healthy value. A frozen sensor reads as healthy, which is the failure mode that
+matters when you are relying on it to catch a failing adapter.
+
+Ready made Home Assistant content is in [homeassistant/](homeassistant/): a Lovelace
+card, an automation blueprint that notifies when the verdict turns to brownout,
+and a template for the energy dashboard.
+
+## Verifying a sink
+
+```bash
+./wattpulse.sh --test-sink mqtt
+```
+
+Runs the sink's `--check`, prints what it subscribes to, then sends a synthetic
+`threshold_breach` fault through it and reports delivery. Worth doing once per sink
+at setup, and again after changing an endpoint or a credential, because a sink
+that has never delivered is a sink that has never worked.
 
 ## Running it as a service
 

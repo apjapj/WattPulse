@@ -1,0 +1,46 @@
+# WattPulse as a long lived monitor.
+#
+# Deliberately not a load test: sag is only meaningful under load, and a service
+# that stressed the CPU every hour would make the machine unusable for the sake
+# of a number. Run wattpulse-check.timer instead for the under-load measurement.
+
+[Unit]
+Description=WattPulse power monitor
+Documentation=file:///usr/local/share/doc/wattpulse/README.md
+After=multi-user.target network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/wattpulse --quiet --jsonl /var/lib/wattpulse/samples.jsonl --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom --history --plugins influxdb
+Restart=on-failure
+RestartSec=30
+
+# The journal is followed with sudo, which prompts once at startup. On a system
+# where the user journal is readable without elevation, set
+# Environment=WATTPULSE_JOURNAL_SUDO= in wattpulse.conf instead and no
+# privilege is needed at all.
+Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
+StateDirectory=wattpulse
+RuntimeDirectory=wattpulse
+WorkingDirectory=/var/lib/wattpulse
+
+# NoNewPrivileges would block the sudo for journalctl, so the privilege is
+# granted by a single polkit rule rather than by running the whole service as
+# root. This is the one thing to review before deploying: everything else here is
+# already minimal.
+NoNewPrivileges=false
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/var/lib/wattpulse /var/lib/node_exporter/textfile_collector
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+MemoryDenyWriteExecute=true
+SystemCallFilter=@system-service
+
+[Install]
+WantedBy=multi-user.target

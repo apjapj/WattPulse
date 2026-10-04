@@ -1,13 +1,13 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.0.0
+# VERSION: 4.1.0
 # DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
 #              fault verdict engine, and plugin sinks for external dashboards.
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.0.0"
+readonly WATTPULSE_VERSION="4.1.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Snapshot of the environment exactly as the caller provided it, taken before a
@@ -42,6 +42,9 @@ WATTPULSE_JOURNAL_FILTER="${WATTPULSE_JOURNAL_FILTER:-battery|acpi|power|under-v
 WATTPULSE_EVENT_LOG="${WATTPULSE_EVENT_LOG:-/tmp/wattpulse_events.log}"
 WATTPULSE_PLUGIN_LOG="${WATTPULSE_PLUGIN_LOG:-/tmp/wattpulse_plugins.log}"
 WATTPULSE_TAIL_LINES="${WATTPULSE_TAIL_LINES:-8}"
+WATTPULSE_FLOOR_HYSTERESIS="${WATTPULSE_FLOOR_HYSTERESIS:-2}"
+WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$HOME/.local/state/wattpulse/history.csv}"
+WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
 
 # Exit codes, documented in README.md.
 readonly EXIT_OK=0
@@ -58,6 +61,14 @@ SAVE_LOG=false
 LOG_FILE=""
 REPORT_FILE=""
 JSONL_TARGET=""
+METRICS_FILE=""
+HISTORY_FILE=""
+DOCTOR_JSON=false
+EXPLAIN_ONLY=false
+TEST_SINK=""
+REPORT_HISTORY=false
+HISTORY_DAYS=90
+EXPLAIN_EXIT=0
 PLUGIN_LIST=""
 PLUGINS_DISABLED=false
 SUSPEND_IDLE_DIM=true
@@ -73,7 +84,30 @@ START_TIME=0
 CONFIG_FILE=""
 CONFIG_LOADED=""
 
-SELF_DIR=$(cd -- "$(dirname -- "$(readlink -f -- "${BASH_SOURCE[0]}")")" && pwd -P)
+# Where the tool and its libraries live. A checkout keeps lib/ beside the script;
+# an install puts the script in bin and the libraries under share, so both layouts
+# are tried rather than assuming the checkout case.
+SELF_PATH=$(readlink -f -- "${BASH_SOURCE[0]}" 2>/dev/null || printf '%s' "${BASH_SOURCE[0]}")
+SELF_DIR=$(cd -- "$(dirname -- "$SELF_PATH")" && pwd -P)
+LIB_ROOT=""
+for _wp_candidate in "$SELF_DIR" "$SELF_DIR/.." "$SELF_DIR/../share/wattpulse" \
+                     "$SELF_DIR/../share" "$SELF_DIR/../lib/wattpulse" \
+                     /usr/local/share/wattpulse /usr/share/wattpulse; do
+    if [[ -r "$_wp_candidate/lib/measure.sh" ]]; then
+        LIB_ROOT=$(cd -- "$_wp_candidate" && pwd -P)
+        break
+    fi
+done
+unset _wp_candidate
+if [[ -z $LIB_ROOT ]]; then
+    printf 'wattpulse: cannot find the wattpulse libraries.
+' >&2
+    printf 'Looked for lib/measure.sh next to %s and under share/wattpulse.
+' "$SELF_DIR" >&2
+    printf 'Run the tool from a checkout, or reinstall with "make install".
+' >&2
+    exit 3
+fi
 
 FINISHED=false
 INFO_MODE=false
@@ -95,12 +129,9 @@ XSET_SUSPENDED=false
 ORIG_XSET_TIMEOUT=""
 ORIG_XSET_CYCLE=""
 
-BAT_SUPPLY=""
-SUPPLY_SUMMARY=""
-NOMINAL_SOURCE=""
 
-HAVE_PCT=false
-SUPPLY_KIND="battery"
+
+
 MIN_V_UV=0
 MAX_V_UV=0
 IDLE_MAX_V_UV=0
@@ -126,15 +157,17 @@ FLOOR_BREACH=false
 FLOOR_BREACH_SINCE=""
 UPOWER_BAT=""
 AC_PRESENT=0
+ON_BATTERY=""
+WATTPULSE_READER_DIR=""
+WATTPULSE_HWMON_ROOT="${WATTPULSE_HWMON_ROOT:-/sys/class/hwmon}"
 FLOOR_LABEL=""
 EVENT_TOTAL=0
 SAMPLE_COUNT=0
 SAMPLE_COUNT_IDLE=0
 SAMPLE_COUNT_LOAD=0
 
-PS_VAL=""
 
-declare -A PS_UEVENT=()
+
 declare -A EVENT_KINDS=()
 declare -a EVENT_TAIL=()
 declare -a ACTIVE_PLUGINS=()
@@ -148,10 +181,10 @@ declare -a PLUGIN_STATUS=()
 # ---------------------------------------------------------------------------
 init_colors() {
     if [[ -t 1 && $USE_COLOR == true && -z ${NO_COLOR:-} ]]; then
-        C_RESET=$'\033[0m'; C_DIM=$'\033[2m'
+        C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
         C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_CYAN=$'\033[36m'
     else
-        C_RESET=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
+        C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
     fi
 }
 
@@ -195,14 +228,21 @@ have() { command -v "$1" &>/dev/null; }
 # ---------------------------------------------------------------------------
 # Modules. The tool is split by concern; all of them share the globals above.
 # ---------------------------------------------------------------------------
+WATTPULSE_READER_DIR="${WATTPULSE_READER_DIR:-$LIB_ROOT/lib/readers}"
 # shellcheck source=lib/measure.sh
-. "$SELF_DIR/lib/measure.sh"
+. "$LIB_ROOT/lib/measure.sh"
 # shellcheck source=lib/events.sh
-. "$SELF_DIR/lib/events.sh"
+. "$LIB_ROOT/lib/events.sh"
 # shellcheck source=lib/render.sh
-. "$SELF_DIR/lib/render.sh"
+. "$LIB_ROOT/lib/render.sh"
+# shellcheck source=lib/history.sh
+. "$LIB_ROOT/lib/history.sh"
 # shellcheck source=lib/cli.sh
-. "$SELF_DIR/lib/cli.sh"
+. "$LIB_ROOT/lib/cli.sh"
+# The contract first, then every reader in the directory, in name order.
+# shellcheck source=lib/readers/_contract.sh
+. "$LIB_ROOT/lib/readers/_contract.sh"
+reader_load
 
 # ---------------------------------------------------------------------------
 # Entry point.
@@ -241,6 +281,12 @@ main_loop() {
 
         if [[ -n $JSONL_TARGET ]]; then
             write_jsonl
+        fi
+        if [[ -n $METRICS_FILE ]]; then
+            write_metrics "$METRICS_FILE"
+        fi
+        if [[ -n $HISTORY_FILE ]]; then
+            history_append
         fi
         if plugins_want sample; then
             emit_payload sample
@@ -289,18 +335,20 @@ main() {
 
     : > "$WATTPULSE_PLUGIN_LOG" 2>/dev/null || true
 
-    ps_cache_uevents
-    select_supply
-    if [[ -z $BAT_SUPPLY ]] && have upower; then
-        UPOWER_BAT=$(upower -e 2>/dev/null | grep -m1 -i battery || true)
-    fi
-    resolve_nominal || true
+    reader_detect
     init_event_kinds
 
     if $LIST_PLUGINS; then
         INFO_MODE=true
         list_plugins
         exit 0
+    fi
+    # [[ -n ]] rather than $TEST_SINK: expanding an empty variable as a command
+    # runs the null command, which succeeds, so "if $TEST_SINK" is always true.
+    if [[ -n $TEST_SINK ]]; then
+        INFO_MODE=true
+        test_sink "$TEST_SINK"
+        exit $?
     fi
     if $DOCTOR; then
         INFO_MODE=true
@@ -311,6 +359,19 @@ main() {
         INFO_MODE=true
         selftest
         exit $?
+    fi
+    if $REPORT_HISTORY; then
+        INFO_MODE=true
+        report "${WATTPULSE_HISTORY}" "$HISTORY_DAYS"
+        exit 0
+    fi
+    if $EXPLAIN_ONLY; then
+        INFO_MODE=true
+        suspend_idle_settings
+        read_power >/dev/null 2>&1 && record_sample
+        compute_verdict
+        explain
+        exit "$EXPLAIN_EXIT"
     fi
 
     START_TIME=$(date +%s)
@@ -326,15 +387,11 @@ main() {
         WATTPULSE_EVENT_LOG=/dev/null
     fi
 
-    if [[ -z $BAT_SUPPLY && -z $UPOWER_BAT ]]; then
-        if [[ -n $SUPPLY_SUMMARY ]]; then
-            warn "no supply in $WATTPULSE_SYSFS_ROOT publishes a voltage, nothing can be measured"
-        else
-            warn "no power supply found in $WATTPULSE_SYSFS_ROOT, nothing can be measured"
-        fi
-        warn "run --doctor to see what this kernel exposes, and check upower -e"
-    elif [[ -z $BAT_SUPPLY ]]; then
-        msg "no battery present, measuring the mains supply $UPOWER_BAT instead"
+    if (( ${#ACTIVE_READERS[@]} == 0 )); then
+        warn "no reader found usable hardware, nothing can be measured"
+        warn "run --doctor to see what this kernel exposes"
+    elif [[ -z $BAT_SUPPLY && -n $UPOWER_BAT ]]; then
+        msg "no battery present, reading $UPOWER_BAT through upower"
     fi
     if $RUN_STRESS && $RUN_ONCE; then
         warn "--once ignores --stress: a single reading cannot show load sag"

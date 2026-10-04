@@ -1,0 +1,319 @@
+.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.1.0" "User Commands"
+.SH NAME
+wattpulse \- power diagnostics for Linux laptops, single board computers and desktops
+.SH SYNOPSIS
+.B wattpulse
+.RI [ OPTION ]
+.SH DESCRIPTION
+WattPulse watches the power supply of a Linux machine and decides whether it is
+healthy. It reads voltage from sysfs where the kernel publishes it and falls back
+to
+.BR upower (1)
+where it does not, tracks sag under load separately from sag at rest, measures
+battery capacity against design capacity, and ends every session with a verdict
+and an exit code.
+.PP
+Verdicts are
+.B HEALTHY
+(exit 0),
+.B BROWNOUT
+(exit 1) and
+.B INTERMITTENT
+(exit 2). Exit code 3 means a usage error, an invalid configuration, or that
+nothing could be measured. A scheduled check can therefore act on the result
+without parsing any text.
+.PP
+Idle dimming and screen blanking are suspended for the duration of a session and
+restored on every exit path, so that power saving behaviour is not mistaken for a
+hardware fault.
+.SH OPTIONS
+.SS Basic
+.TP
+.BR \-h ", " \-\-help
+Show the help menu, the voltage reference table and the exit codes.
+.TP
+.BR \-v ", " \-\-version
+Print the version.
+.TP
+.BR \-c ", " \-\-config " \fIFILE\fR"
+Load settings from \fIFILE\fR. See
+.B docs/CONFIGURATION.md
+and
+.BR wattpulse.conf.example .
+.TP
+.BR \-i ", " \-\-interval " \fISEC\fR"
+Seconds between readings, 1 to 3600.
+.SS Run control
+.TP
+.BR \-t ", " \-\-timer " \fISEC\fR"
+Run for \fISEC\fR seconds, print the summary and exit. 0 runs until interrupted.
+.TP
+.BR \-s ", " \-\-stress
+Run a CPU load test during the session. Sag is only meaningful under load, so
+this is what turns a comfortable idle reading into a diagnosis.
+.TP
+.B \-\-stress\-secs \fISEC\fR
+Length of the load test.
+.TP
+.B \-\-once
+Take a single reading, print it as JSON and exit. For cron and health checks.
+.TP
+.B \-\-no\-journal
+Do not follow the system journal.
+.TP
+.B \-\-no\-dim
+Leave desktop idle dimming and blanking alone.
+.SS Output
+.TP
+.BR \-l ", " \-\-log\-file
+Save a timestamped text log of the session.
+.TP
+.BR \-o ", " \-\-report " \fIFILE\fR"
+Write a JSON report at the end of the session. \fB\-\fR means stdout.
+.TP
+.B \-\-jsonl \fIFILE\fR
+Stream one JSON object per sample. \fB\-\fR means stdout.
+.TP
+.B \-\-metrics \fIFILE\fR"
+Write Prometheus exposition text for the node_exporter textfile collector, on
+every sample, written atomically so a scrape never sees a half written document.
+.TP
+.B \-\-quiet
+Log lines only, no dashboard. For systemd and cron.
+.TP
+.B \-\-no\-color
+Disable ANSI colour. \fBNO_COLOR\fR in the environment does the same.
+.SS History
+.TP
+.B \-\-history
+Append one row a day to the health history, which is what makes drift visible.
+.TP
+.B \-\-no\-history
+Never write history.
+.TP
+.B \-\-report\-history
+Print the history table, trend sparklines and the drift against earlier readings.
+.TP
+.B \-\-days \fIN\fR"
+Window for
+.BR \-\-report\-history .
+.SS Diagnosis and setup
+.TP
+.B \-\-explain
+Print the verdict in plain English with steps to take, then exit.
+.TP
+.B \-\-probe
+Print a hardware profile as JSON, for comparing a fleet of machines.
+.TP
+.B \-\-test\-sink \fINAME\fR"
+Send a synthetic fault to one sink and report whether it was delivered. Proves an
+alert path works while nothing is actually wrong.
+.SS External monitoring
+.TP
+.B \-\-plugins " \fIA B\fR"
+Enable sinks by name. With Home Assistant, the
+.B mqtt
+sink publishes discovery configuration, so each host appears as a device with no
+YAML.
+.TP
+.B \-\-plugin\-dir \fIDIR\fR"
+Extra directory searched for sinks, ahead of the bundled ones.
+.TP
+.B \-\-no\-plugins
+Disable all sinks, ignoring the configuration file and the environment.
+.TP
+.B \-\-list\-plugins
+List available sinks with their event subscriptions and whether they are
+configured.
+.SS Diagnostics
+.TP
+.B \-\-doctor
+Report hardware, readers, tools, configuration and sink status, and take one
+reading. Changes nothing.
+.TP
+.B \-\-selftest
+Run internal arithmetic, JSON and verdict checks. Needs no hardware.
+.TP
+.BR \-j ", " \-\-json
+With
+.BR \-\-doctor ,
+print the same report as JSON.
+.SH VERDICT CAUSES
+The
+.B verdict_cause
+field, and the heading
+.B \-\-explain
+prints for each:
+.TP
+.B sag
+The rail holds at rest and collapses under load.
+.TP
+.B adapter_undersized
+On mains, under load, and still discharging. The battery is making up the
+difference, which is the usual sign of a charger with too little headroom.
+.TP
+.B capacity
+Full charge measured against design capacity is below the threshold. A new
+adapter will not help.
+.TP
+.B floor
+The rail went below the critical limit the hardware or firmware itself considers
+critical.
+.TP
+.B undervoltage_flag
+The firmware reports under-voltage now and publishes no rail to compare against.
+The Raspberry Pi case.
+.TP
+.B mains_unstable
+A UPS is on battery, so the mains input is not holding.
+.TP
+.B connection
+Power state changed with the voltage steady. A connector, cable or handshake
+fault.
+.SH READERS
+Every source of truth is a reader in
+.BR lib/readers/ ,
+a directory of two functions per device. Dropping a file in adds hardware support
+with no change anywhere else.
+.B WATTPULSE_READER_ORDER
+forces the order, for example
+.B "nut sysfs"
+to prefer a UPS over a laptop battery.
+.PP
+Readers: \fBsysfs\fR (the power supply class),
+\fBupower\fR (Apple SMC and drivers that publish nothing in sysfs),
+\fBvcgencmd\fR (Raspberry Pi throttle and under-voltage flags),
+\fBnut\fR (UPS input voltage, load, runtime and on-battery state) and
+\fBhwmon\fR (motherboard rails such as 12V and 5V).
+.SH ENVIRONMENT
+.TP
+.B WATTPULSE_CONFIG
+Path to the configuration file.
+.TP
+.B WATTPULSE_READER_ORDER
+Reader names, space or comma separated.
+.TP
+.B WATTPULSE_HISTORY
+Path of the health history file.
+.TP
+.B WATTPULSE_JOURNAL_SUDO
+How journalctl is invoked. Unset means sudo for a non root user. Set it empty when
+your own user journal is readable without elevation, which avoids a password
+prompt on every session.
+.TP
+.B WATTPULSE_SAG_WARN_PCT
+Load sag at or above this percentage is a brownout. Default 15.
+.TP
+.B WATTPULSE_FLOOR_RATIO
+Critical floor as a fraction of nominal. Default 0.90.
+.TP
+.B WATTPULSE_FLOOR_HYSTERESIS
+Consecutive samples needed to change the floor state. Default 2. The first sample
+of a session always counts, so a one shot check never calls a machine below its
+limit healthy.
+.TP
+.B WATTPULSE_ALERT_COOLDOWN
+Seconds before the same alert may fire again. Default 900.
+.TP
+.B WATTPULSE_INTERVAL
+Seconds between readings. Default 2.
+.PP
+Sink credentials are documented per sink in
+.BR docs/PLUGINS.md .
+Keep them in the configuration file or the environment, never on the command line,
+which every process on the machine can read.
+.SH FILES
+.TP
+.B wattpulse.conf
+Configuration, looked for at \fI./wattpulse.conf\fR, then next to the script, then
+\fI~/.config/wattpulse/config\fR. Precedence, lowest first: defaults, file,
+environment, command line.
+.TP
+.I ~/.local/state/wattpulse/history.csv
+Health history, one row a day, written only when
+.B \-\-history
+is asked for.
+.TP
+.I /tmp/wattpulse_events.log
+Captured kernel and firmware events, truncated at the start of each session.
+.TP
+.I /tmp/wattpulse_plugins.log
+Sink stderr and failures.
+.SH EXAMPLES
+A timed diagnostic with a load test, which is the measurement worth making:
+.PP
+.RS
+.nf
+wattpulse \-s \-t 120
+.fi
+.RE
+.PP
+One reading as JSON, for a monitoring check:
+.PP
+.RS
+.nf
+wattpulse \-\-once \-\-quiet
+.fi
+.RE
+.PP
+Explain a fault in plain English:
+.PP
+.RS
+.nf
+wattpulse \-\-explain
+.fi
+.RE
+.PP
+Prometheus, with no listener and no extra daemon:
+.PP
+.RS
+.nf
+wattpulse \-\-quiet \-t 0 \-i 15 \\
+  \-\-metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom
+.fi
+.RE
+.PP
+Home Assistant, with each host appearing as a device and no YAML:
+.PP
+.RS
+.nf
+wattpulse \-t 0 \-i 30 \-\-plugins mqtt
+.fi
+.RE
+.PP
+Prove a notification path works before it is needed:
+.PP
+.RS
+.nf
+wattpulse \-\-test\-sink ntfy
+.fi
+.RE
+.SH EXIT STATUS
+.TP
+.B 0
+Healthy.
+.TP
+.B 1
+Fault: brownout, critical floor breach, degraded capacity, undersized adapter, or
+unstable mains.
+.TP
+.B 2
+Intermittent connection or handshake, with the voltage steady.
+.TP
+.B 3
+Usage error, invalid configuration, or nothing could be measured.
+.SH FILES SEE ALSO
+.BR upower (1),
+.BR stress-ng (1),
+.BR vcgencmd (1),
+.BR upsc (8),
+.BR mosquitto_pub (1)
+.SH NOTES
+The full documentation is in
+.BR README.md ,
+with the configuration reference in
+.BR docs/CONFIGURATION.md ,
+the sink and plugin guide in
+.BR docs/PLUGINS.md ,
+and systemd units and Grafana dashboards in
+.BR packaging/ .

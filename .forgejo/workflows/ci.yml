@@ -39,6 +39,18 @@ jobs:
       - name: Run shellcheck
         run: make lint
 
+      - name: Man page renders
+        run: |
+          set -euo pipefail
+          # A man page that does not render is worse than none: a broken .TP or an
+          # unescaped macro is invisible until someone installs the package.
+          sudo apt-get install -y --no-install-recommends groff-base
+          groff -man -Tascii -ww packaging/wattpulse.1 > /dev/null
+          MANWIDTH=80 man --warnings -l packaging/wattpulse.1 > /dev/null
+
+      - name: Completion script parses
+        run: bash -n packaging/completions/wattpulse.bash
+
       - name: Bash syntax check
         run: |
           set -euo pipefail
@@ -67,8 +79,8 @@ jobs:
       - name: Selftest
         run: ./wattpulse.sh --selftest
 
-      - name: Test suite
-        run: ./tests/run-tests.sh
+      - name: Test suites
+        run: make test
 
       - name: Doctor on a machine with no battery
         # A runner has no power supply at all. This is the case that used to print a minimum voltage

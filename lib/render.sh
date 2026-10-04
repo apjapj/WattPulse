@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
-# WattPulse: Dashboard rendering, child process lifecycle, session summary.
+# WattPulse: Dashboard, session summary and report rendering.
+# Sourced by wattpulse.sh, never executed directly. Shares its global state.
+#
+# shellcheck disable=SC2034
+# The whole module split runs on one set of globals: a variable assigned here is
+# read by a different file, which shellcheck cannot see without -x. Every SC2034
+# in this file is therefore a false positive, so the check is disabled for the
+# file rather than with a growing list of line level exceptions.
 # Sourced by wattpulse.sh, never executed directly. Shares its global state.
 
 # ---------------------------------------------------------------------------
@@ -72,20 +79,22 @@ render_dashboard() {
     fi
 
     row "$(rule '=')"
+    # Centring needs the visible width, so pad from the plain text and then print
+    # the coloured header: banner_compact emits escapes that must not be counted.
     local title="_/\/\_/\_ WattPulse v$WATTPULSE_VERSION  DIAGNOSTIC DASHBOARD"
     row "$(printf '%*s%s' $(( (74 - ${#title}) / 2 )) '' "$(banner_compact)  DIAGNOSTIC DASHBOARD")"
     row "$(dim "  STATUS:  [$STATUS_LINE$stress_note]  elapsed $(hms "$elapsed")  samples $SAMPLE_COUNT  every ${WATTPULSE_INTERVAL}s")"
     row "$(rule '=')"
 
-    if [[ -z $BAT_SUPPLY && -z $UPOWER_BAT ]]; then
-        row "  ${C_YELLOW}NO BATTERY OR POWER SUPPLY DETECTED${C_RESET}"
+    if [[ -z $PS_SUPPLY_NAME ]]; then
+        row "  ${C_YELLOW}NO RAIL OR CONTEXT DETECTED${C_RESET}"
         row "  Use --doctor to see what this kernel exposes."
     else
-        local supply_label source
-        supply_label=${BAT_SUPPLY:-${UPOWER_BAT:-none}}
-        if [[ -n $BAT_SUPPLY ]]; then source=sysfs; else source=upower; fi
-        row "$(kv_line "SUPPLY:" "$supply_label ($source)")"
-        row "$(kv_line "POWER STATE:" "${PS_STATE:-unknown}$( [[ ${PS_ONLINE:-0} == 1 ]] && printf '  (on AC)' )")"
+        # With no rail, name the readers that did contribute rather than "none".
+        row "$(kv_line "SUPPLY:" "$PS_SUPPLY_NAME (${PS_PRIMARY_READER:-${ACTIVE_READERS[*]:-no reader}})")"
+        if [[ -n $PS_STATE ]]; then
+            row "$(kv_line "POWER STATE:" "${PS_STATE}$( [[ ${PS_ONLINE:-0} == 1 ]] && printf '  (on AC)' )")"
+        fi
         row "$(kv_line "VOLTAGE:" "$(vformat "$LAST_VOLT_UV")   min $(vformat "$MIN_V_UV")   max $(vformat "$MAX_V_UV")")"
         if (( ${NOMINAL_V_UV:-0} > 0 )); then
             row "$(kv_line "NOMINAL:" "$(vformat "$NOMINAL_V_UV") (${NOMINAL_SOURCE:-unknown})   critical floor $(vformat "$(floor_volt)")")"
@@ -102,7 +111,24 @@ render_dashboard() {
             row "$(kv_line "HEALTH:" "${hcolor}$(bp_str "$PS_HEALTH_PCT")% of design${C_RESET}${PS_CYCLES:+   cycles $PS_CYCLES}")"
         fi
         row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle $(sag_idle_pct)%   under load $(sag_loaded_pct)%")"
+        if [[ -n $ADAPTER_RATED_W ]]; then
+            local draw="unknown"
+            [[ -n ${PS_POWER_MW:-} ]] && draw=$(jdec "$PS_POWER_MW" 1000 1)
+            row "$(kv_line "ADAPTER:" "rated ${ADAPTER_RATED_W}W   drawing ${draw}W   ${ADAPTER_ADEQUATE}")"
+        fi
         row "$(kv_line "SAMPLES:" "idle $SAMPLE_COUNT_IDLE   under load $SAMPLE_COUNT_LOAD")"
+        # Context only appears when a reader found something worth a line, so the
+        # dashboard stays short on a plain laptop.
+        local ctx key val note
+        for ctx in vcgencmd_throttle_reason_now nut_ups_status hwmon_rail_label; do
+            val=$(wp_ctx_get "$ctx")
+            [[ -n $val ]] || continue
+            key=${ctx%%_*}
+            note=$val
+            [[ $ctx == nut_ups_status ]] && note="UPS $val"
+            [[ $ctx == hwmon_rail_label ]] && note="hwmon rail $val"
+            row "$(kv_line "$(printf '%s:' "$(printf '%s' "$key" | tr '[:lower:]' '[:upper:]')")" "$(wp_ctx_colourise "$ctx" "$note")")"
+        done
     fi
 
     row "$(rule '-')"
@@ -288,6 +314,23 @@ print_summary() {
                     printf '      under-voltage detector also considers a fault. Fix the supply or\n'
                     printf '      the cable before suspecting the board.\n'
                     ;;
+                undervoltage_flag)
+                    printf '      The firmware reports under-voltage right now. On a Pi this is the\n'
+                    printf '      flag the kernel warns about, and it is often set even when the\n'
+                    printf '      supply class publishes no voltage. Use a 3A supply and a short,\n'
+                    printf '      thick cable: that pair is the fix far more often than not.\n'
+                    ;;
+                adapter_undersized)
+                    printf '      The adapter cannot supply what the machine asks for under load, so\n'
+                    printf '      the battery makes up the difference. That is why it drains while\n'
+                    printf '      plugged in. Compare the label wattage with the draw shown above,\n'
+                    printf '      and try the charger that shipped with the machine first.\n'
+                    ;;
+                mains_unstable)
+                    printf '      The UPS is on battery, so the mains input is not holding. On a home\n'
+                    printf '      lab this is the same fault as a bad adapter, one level up. Check\n'
+                    printf '      input.transfer.reason on the UPS for what it objected to.\n'
+                    ;;
                 *)
                     printf '      Load sag of %s%% at or above the %s%% threshold means the supply\n' \
                         "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"
@@ -394,3 +437,18 @@ trap 'finish 130' INT
 trap 'finish 143' TERM
 trap 'finish 129' HUP
 trap 'finish $?' EXIT
+
+# wp_ctx_colourise <context key> <text> : colour a context value by whether it is
+# a fault. A dashboard line nobody notices is a dashboard line that does nothing.
+wp_ctx_colourise() {
+    local key=$1 text=$2
+    case "$key" in
+        vcgencmd_under_voltage_now|vcgencmd_throttled_now|vcgencmd_thermal_active_now)
+            [[ $text == 1 ]] && { printf '%s%s%s' "$C_RED" "$text" "$C_RESET"; return; }
+            ;;
+        nut_ups_status)
+            case "${text,,}" in *ob*|*batt*) printf '%s%s%s' "$C_RED" "$text" "$C_RESET"; return ;; esac
+            ;;
+    esac
+    printf '%s' "$text"
+}

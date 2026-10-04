@@ -133,3 +133,33 @@ wp_is_alert() {
         *) return 1 ;;
     esac
 }
+
+# ---------------------------------------------------------------------------
+# Prometheus exposition text for one payload, shared by the pushgateway sink and
+# by --metrics. Labels carry the identity, so a dashboard can break a graph down
+# by host without a recording rule.
+# ---------------------------------------------------------------------------
+wp_exposition() { # wp_exposition <payload> <event> [job] [instance]
+    local payload=$1 event=$2 job=${3:-wattpulse} instance
+    instance=$(wp_field "$payload" host)
+    local samples key value verdict
+    samples=$(wp_field "$payload" samples)
+    verdict=$(wp_field "$payload" verdict)
+
+    local out="wattpulse_info{job=\"$job\",host=\"$instance\",verdict=\"$verdict\"} 1"
+    # session_start arrives before the first reading, so writing zeros here would
+    # draw a flat line at zero on every dashboard.
+    if [[ $samples =~ ^[0-9]+$ ]] && (( samples > 0 )); then
+        for key in voltage_v voltage_min_v voltage_max_v voltage_nominal_v voltage_floor_v \
+                   sag_pct sag_loaded_pct sag_idle_pct charge_pct current_a power_w \
+                   health_pct events_total samples; do
+            value=$(wp_field "$payload" "$key")
+            [[ $value =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || continue
+            out+=$'\n'"wattpulse_$key{job=\"$job\",host=\"$instance\"} $value"
+        done
+        value=$(wp_field "$payload" floor_breach)
+        [[ $value == true ]] && out+=$'\n'"wattpulse_floor_breach{job=\"$job\",host=\"$instance\"} 1"
+    fi
+    out+=$'\n'"wattpulse_event_info{job=\"$job\",host=\"$instance\",event=\"$event\"} 1"
+    printf '%s' "$out"
+}

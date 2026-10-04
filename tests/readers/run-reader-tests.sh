@@ -1,0 +1,182 @@
+#!/usr/bin/env bash
+# WattPulse reader tests.
+#
+# Each reader gets a fixture tree and one reader forced on with
+# WATTPULSE_READER_ORDER, so a test proves what that reader sees rather than what
+# the machine running the suite happens to have.
+
+set -uo pipefail
+
+TESTS_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)
+ROOT_DIR=$(cd -- "$TESTS_DIR/.." && pwd -P)
+WP="$ROOT_DIR/wattpulse.sh"
+FIXTURES="$TESTS_DIR/fixtures"
+WORK=$(mktemp -d "${TMPDIR:-/tmp}/wattpulse-readers.XXXXXX") || exit 1
+trap 'rm -rf "$WORK"' EXIT
+
+PASS=0
+FAIL=0
+
+ok() { PASS=$(( PASS + 1 )); printf '  ok    %s\n' "$1"; }
+no() {
+    FAIL=$(( FAIL + 1 ))
+    printf '  FAIL  %s\n' "$1"
+    shift
+    while (( $# > 0 )); do printf '        %s\n' "$*"; shift; done
+}
+
+assert_eq() {
+    if [[ $2 == "$3" ]]; then ok "$1"; else no "$1" "got:  [$2]" "want: [$3]"; fi
+}
+
+have() { command -v "$1" &>/dev/null; }
+
+json_get() {
+    if have jq; then jq -r --arg k "$2" '.[$k] // "null"' "$1"
+    elif have python3; then
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("null" if v is None else v)' "$1" "$2"
+    else
+        tr ',' '\n' < "$1" | grep -m1 -F "\"$2\":" | sed -e 's/^[^:]*:[[:space:]]*//' -e 's/^"//' -e 's/"$//'
+    fi
+}
+
+# run <fixture> <reader-order> <args...>
+run() {
+    local fixture=$1 order=$2; shift 2
+    WATTPULSE_SYSFS_ROOT="$FIXTURES/$fixture/power_supply" \
+    WATTPULSE_HWMON_ROOT="$FIXTURES/$fixture/hwmon" \
+    WATTPULSE_READER_ORDER="$order" \
+    WATTPULSE_EVENT_LOG="$WORK/events.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/plugins.log" \
+    NO_COLOR=1 "$WP" "$@"
+}
+
+printf '\033[1mreader: hwmon desktop rails\033[0m\n'
+
+out=$(run desktop-rails hwmon --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/rails.json"
+assert_eq "the 12V rail is the primary" "$(json_get "$WORK/rails.json" voltage_v)" "12.210"
+assert_eq "nominal comes from the highest ceiling" "$(json_get "$WORK/rails.json" voltage_nominal_v)" "12.600"
+assert_eq "the critical floor comes from in_crit" "$(json_get "$WORK/rails.json" voltage_floor_v)" "11.000"
+assert_eq "the supply is named for the dashboard" "$(json_get "$WORK/rails.json" supply)" "hwmon it8728 Vcore"
+assert_eq "a healthy rail is healthy" "$(json_get "$WORK/rails.json" verdict)" "HEALTHY"
+
+out=$(run desktop-rails-sag hwmon --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/rails_sag.json"
+assert_eq "a sagging rail is still measured" "$(json_get "$WORK/rails_sag.json" voltage_v)" "10.900"
+assert_eq "a sagging rail breaches the absolute floor" "$(json_get "$WORK/rails_sag.json" floor_breach)" "true"
+
+printf '\033[1mreader: hwmon threshold is the floor, not a sag percentage\033[0m\n'
+
+# 11.69V against a 12.6V nominal is 7% sag, below the 15% brownout threshold, but
+# the driver says the rail is below its own critical limit. The absolute rule has
+# to win, otherwise a dying PSU hides behind a comfortable looking percentage.
+out=$(WATTPULSE_SYSFS_ROOT=/nonexistent WATTPULSE_HWMON_ROOT="$FIXTURES/desktop-rails-sag/hwmon" \
+    WATTPULSE_READER_ORDER=hwmon WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null); rc=$?
+printf '%s' "$out" > "$WORK/rails_below.json"
+assert_eq "a rail below in_crit is a floor breach" "$(json_get "$WORK/rails_below.json" floor_breach)" "true"
+assert_eq "a rail below in_crit is a fault" "$(json_get "$WORK/rails_below.json" verdict)" "BROWNOUT"
+if [[ $rc -eq 1 ]]; then ok "a rail below in_crit exits 1"; else no "a rail below in_crit exits 1" "got $rc"; fi
+
+printf '\033[1mreader: reader order and detection\033[0m\n'
+
+out=$(run macbook "sysfs,hwmon" --doctor 2>/dev/null)
+if [[ $out == *sysfs* ]]; then ok "doctor names the active readers"; else no "doctor names the active readers" "$(printf '%s' "$out" | head -5)"; fi
+
+out=$(run macbook "nosuchreader" --once 2>&1)
+if [[ $out == *"unknown reader in WATTPULSE_READER_ORDER"* ]]; then
+    ok "an unknown reader name is reported"
+else
+    no "an unknown reader name is reported" "$out"
+fi
+
+printf '\033[1mreader: vcgencmd throttle decoding\033[0m\n'
+
+# vcgencmd get_throttled bitmask decoding, checked against the firmware layout
+# without needing a Pi.
+mkdir -p "$WORK/fakebin"
+cat > "$WORK/fakebin/vcgencmd" <<'EOF'
+#!/usr/bin/env bash
+[[ ${1:-} == get_throttled ]] || exit 1
+printf 'throttled=0x%s\n' "$FAKE_THROTTLED"
+EOF
+chmod +x "$WORK/fakebin/vcgencmd"
+
+vc_case() { # vc_case <hex> <key> <expected> <description>
+    local hex=$1 key=$2 want=$3 desc=$4
+    mkdir -p "$WORK/vc/hwmon"
+    local json
+    json=$(PATH="$WORK/fakebin:$PATH" FAKE_THROTTLED="$hex" \
+        WATTPULSE_SYSFS_ROOT=/nonexistent WATTPULSE_HWMON_ROOT="$WORK/vc/hwmon" \
+        WATTPULSE_READER_ORDER=vcgencmd WATTPULSE_EVENT_LOG="$WORK/e.log" \
+        WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+    printf '%s' "$json" > "$WORK/vc.json"
+    assert_eq "$desc" "$(json_get "$WORK/vc.json" "$key")" "$want"
+}
+
+vc_case 0 "vcgencmd_under_voltage_now" "0" "a healthy Pi reports no under-voltage"
+vc_case 1 "vcgencmd_under_voltage_now" "1" "bit 0 is under-voltage happening now"
+vc_case 8 "vcgencmd_under_voltage_seen" "1" "bit 3 is under-voltage since boot"
+vc_case 2 "vcgencmd_frequency_capped_now" "1" "bit 1 is frequency capped now"
+vc_case 4 "vcgencmd_frequency_capped" "1" "bit 2 is frequency capped since boot"
+vc_case 10000 "vcgencmd_thermal_active_now" "1" "bit 16 is a thermal limit now"
+vc_case 20000 "vcgencmd_thermal_seen" "1" "bit 17 is a thermal limit since boot"
+vc_case 40000 "vcgencmd_throttled_now" "1" "bit 18 is throttled now"
+vc_case 80000 "vcgencmd_throttled_seen" "1" "bit 19 is throttled since boot"
+vc_case 100805 "vcgencmd_throttled_hex" "0x100805" "the raw bitmask is reported verbatim"
+vc_case 3 "vcgencmd_throttle_reason_now" "under-voltage + frequency capped" "the reason names both causes"
+
+printf '\033[1mreader: NUT UPS on battery\033[0m\n'
+
+cat > "$WORK/fakebin/upsc" <<'EOF'
+#!/usr/bin/env bash
+[[ ${1:-} == -l ]] && { printf 'myups\n'; exit 0; }
+cat <<OUT
+battery.runtime: 1425
+battery.voltage: 27.10
+input.transfer.reason: input voltage out of range
+input.voltage: 231
+ups.efficiency: 94
+ups.load: 38
+ups.status: OL CHRG
+ups.temperature: 27.4
+ups.type: online
+OUT
+EOF
+chmod +x "$WORK/fakebin/upsc"
+
+out=$(PATH="$WORK/fakebin:$PATH" WATTPULSE_SYSFS_ROOT=/nonexistent \
+    WATTPULSE_HWMON_ROOT="$WORK/vc/hwmon" WATTPULSE_READER_ORDER=nut \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" \
+    NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/nut.json"
+assert_eq "input voltage is read" "$(json_get "$WORK/nut.json" voltage_v)" "231.000"
+assert_eq "the UPS name is recorded" "$(json_get "$WORK/nut.json" nut_ups_name)" "myups"
+assert_eq "load percentage is read" "$(json_get "$WORK/nut.json" nut_ups_load_pct)" "38"
+assert_eq "runtime is read" "$(json_get "$WORK/nut.json" nut_ups_runtime_s)" "1425"
+assert_eq "on line status is not on battery" "$(json_get "$WORK/nut.json" nut_ups_on_battery)" "0"
+
+cat > "$WORK/fakebin/upsc" <<'EOF'
+#!/usr/bin/env bash
+[[ ${1:-} == -l ]] && { printf 'myups\n'; exit 0; }
+cat <<OUT
+battery.runtime: 214
+input.voltage: 189
+ups.load: 71
+ups.status: OB DISCHRG
+ups.type: online
+OUT
+EOF
+out=$(PATH="$WORK/fakebin:$PATH" WATTPULSE_SYSFS_ROOT=/nonexistent \
+    WATTPULSE_HWMON_ROOT="$WORK/vc/hwmon" WATTPULSE_READER_ORDER=nut \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" \
+    NO_COLOR=1 "$WP" --once 2>/dev/null); rc=$?
+printf '%s' "$out" > "$WORK/nut_ob.json"
+assert_eq "on battery is detected from OB" "$(json_get "$WORK/nut_ob.json" nut_ups_on_battery)" "1"
+assert_eq "the low input voltage is read" "$(json_get "$WORK/nut_ob.json" voltage_v)" "189.000"
+if [[ $rc -eq 1 ]]; then ok "mains instability exits 1"; else no "mains instability exits 1" "got $rc"; fi
+
+printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
+(( FAIL == 0 )) || exit 1
+exit 0

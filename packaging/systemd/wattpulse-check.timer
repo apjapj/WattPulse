@@ -1,0 +1,12 @@
+# Weekly, at a quiet hour, so the check never lands on top of real work.
+[Unit]
+Description=Weekly WattPulse under-load check
+
+[Timer]
+OnCalendar=Sun 04:23
+RandomizedDelaySec=30m
+Persistent=true
+Unit=wattpulse-check.service
+
+[Install]
+WantedBy=timers.target

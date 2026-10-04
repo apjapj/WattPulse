@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.0.0**
+Current version: **v4.1.0**
 
 ## Historical origins
 
@@ -23,7 +23,37 @@ While these "bargain" adapters often work, they frequently exhibit erratic behav
 dimming, unexpected CPU throttling, or rhythmic power cycling. WattPulse provides the transparency needed
 to trust your budget gear and make sure your "cheap" supply is not a liability to your logic board.
 
-## What v4 adds over v3
+## What v4.1 adds
+
+v4 made the tool explain itself and clean up after itself. v4.1 widens what it can
+read and gives it somewhere to report:
+
+- **A reader layer.** Every source of truth is a file in `lib/readers/` with two
+  functions. Supporting new hardware means dropping a file in; nothing else
+  changes. Readers for sysfs, upower, Raspberry Pi `vcgencmd` throttle flags, NUT
+  and apcupsd UPS state, and motherboard rails through hwmon.
+- **Machines that publish no rail.** A Pi on a plain USB supply has no voltage to
+  read, so the firmware's own under-voltage flag becomes the signal, and it is
+  reported as a fault rather than as "nothing to measure".
+- **A desktop without a battery.** hwmon rails, with the driver's own critical
+  limit as the floor, which is what spots a PSU that is dying before it browns the
+  machine out.
+- **UPS support**, including "on battery" as a verdict cause: a flapping mains
+  line is the home lab version of a bad adapter.
+- **Charger adequacy**, the everyday laptop finding: on mains, under load, and
+  still discharging means the adapter cannot supply what the machine asks for.
+- **Prometheus without a server.** `--metrics` writes exposition text for the
+  node_exporter textfile collector. The Pushgateway is awkward for live gauges;
+  this is the idiomatic alternative and needs no port.
+- **Home Assistant discovery over MQTT**, no YAML, with availability through a
+  last will, so a dead laptop shows as unavailable rather than frozen at its last
+  healthy value.
+- **History and drift.** One row a day, and a report that says "this adapter is
+  2.4% worse than it was a month ago", which is the only way to see a capacitor
+  dying slowly.
+- **`--explain`**, **`--test-sink`**, **`--probe`** and packaging.
+
+## What v4 added over v3
 
 v3 could tell you that something looked wrong. v4 tells you what is wrong, says how sure it is, tells your
 monitoring stack, and cleans up after itself on the way out.
@@ -235,6 +265,14 @@ Watch which sinks are ready before you rely on them:
 | `--once` | Take a single reading, print JSON, exit |
 | `--no-journal` | Do not follow the system journal |
 | `--no-dim` | Do not suspend OS idle dimming or blanking |
+| `--metrics FILE` | Write Prometheus text for the node_exporter textfile collector |
+| `--history` | Append one row a day to the health history |
+| `--no-history` | Never write history |
+| `--report-history` | Print the history table, sparklines and drift |
+| `--days N` | Window for `--report-history` |
+| `--explain` | Plain English verdict with steps to take |
+| `--probe` | Hardware profile as JSON, for comparing a fleet |
+| `--test-sink NAME` | Send a synthetic fault to one sink and report delivery |
 | `-l, --log-file` | Save a timestamped text log of the session |
 | `-o, --report FILE` | Write a JSON report at the end ("-" for stdout) |
 | `--jsonl FILE` | Stream one JSON object per sample ("-" for stdout) |
@@ -252,9 +290,13 @@ Watch which sinks are ready before you rely on them:
 | Code | Meaning |
 | :--- | :--- |
 | 0 | Healthy, no fault detected |
-| 1 | Fault: brownout, critical floor breach, or degraded capacity |
+| 1 | Fault: brownout, critical floor breach, degraded capacity, undersized adapter, or unstable mains |
 | 2 | Intermittent connection or handshake, with stable voltage |
 | 3 | Usage error, invalid configuration, or no data captured |
+
+The verdict carries a cause, which is what `--explain` and the `verdict_cause`
+field report: `sag`, `adapter_undersized`, `capacity`, `floor`,
+`undervoltage_flag`, `mains_unstable` or `connection`.
 
 The exit code reflects the verdict even when the session ends with Ctrl-C, so a scheduled check does not
 need to parse the summary.
@@ -274,7 +316,7 @@ Sinks live in `plugins/` and are enabled by name:
 | `homeassistant` | Home Assistant state API, usable as a binary sensor | `WATTPULSE_HOMEASSISTANT_URL`, `WATTPULSE_HOMEASSISTANT_TOKEN` |
 | `ntfy` | ntfy.sh or your own ntfy server | `WATTPULSE_NTFY_TOPIC` |
 | `slack`, `discord` | Chat notifications on a fault | `WATTPULSE_SLACK_WEBHOOK` or `WATTPULSE_DISCORD_WEBHOOK` |
-| `mqtt` | Any MQTT broker, three topics per event | `WATTPULSE_MQTT_HOST` |
+| `mqtt` | Any MQTT broker, with Home Assistant auto-discovery on by default | `WATTPULSE_MQTT_HOST` |
 | `healthchecks` | Healthchecks.io ping, for uptime history | `WATTPULSE_HEALTHCHECKS_URL` |
 | `uptime-kuma` | Uptime Kuma push monitor | `WATTPULSE_UPTIMEKUMA_URL` |
 | `webhook` | Any HTTP endpoint, payload verbatim | `WATTPULSE_WEBHOOK_URL` |
@@ -352,20 +394,25 @@ Readings come from sysfs, which costs one `read()` per attribute and cannot bloc
 publishes nothing in sysfs, `upower` is used instead, which is what makes this work on a T2 Mac running
 Linux. Attributes used, in order of preference:
 
-| Reading | sysfs attributes |
+| Reading | Source |
 | :--- | :--- |
-| Voltage | `voltage_now` |
-| Charge | `capacity` |
-| Current | `current_now`, else `power_now` |
-| Power | `voltage_now` times `current_now` |
-| Capacity health | `energy_full` over `energy_full_design`, else `charge_full` over `charge_full_design` |
-| Nominal voltage | `voltage_max_design`, `voltage_max`, `voltage_min_design` |
-| Critical floor | `voltage_min`, else `WATTPULSE_FLOOR_RATIO` of nominal |
+| Voltage | sysfs `voltage_now`, else hwmon rail, else `upower` |
+| Charge | sysfs `capacity` |
+| Current and power | `current_now`, else `power_now`, else voltage times current |
+| Capacity health | `energy_full` over `energy_full_design`, else the `charge_` pair |
+| Nominal voltage | `voltage_max_design`, `voltage_max`, `voltage_min_design`, hwmon `inN_max`, else config |
+| Critical floor | `voltage_min`, else hwmon `inN_crit`, else `WATTPULSE_FLOOR_RATIO` of nominal |
 | Mains presence | `online` on any non-battery supply |
+| Adapter rating | `voltage_max` times `current_max` |
+| Charge limit | `charge_control_end_threshold`, reported and never written |
 | Cycles | `cycle_count` |
+| Throttle flags | `vcgencmd get_throttled`, on a Raspberry Pi |
+| UPS state | `upsc` or `apcaccess`: input voltage, load, runtime, on-battery |
+| Motherboard rails | hwmon `inN_input` with `inN_max` and `inN_crit` |
 
 Any attribute missing from a sysfs file is looked up in that supply's `uevent`, which is what drivers
-such as the USB-C PD source on a Pi 4 or 5 use.
+such as the USB-C PD source on a Pi 4 or 5 use. Every other source of truth is a reader in
+`lib/readers/`; see [docs/READERS.md](docs/READERS.md) for the contract.
 
 ## Hardware troubleshooting
 

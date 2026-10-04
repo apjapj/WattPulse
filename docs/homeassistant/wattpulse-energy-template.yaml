@@ -1,0 +1,53 @@
+# WattPulse sensors for Home Assistant's energy dashboard.
+#
+# The energy dashboard wants cumulative state statistics, and WattPulse publishes
+# instantaneous power draw rather than an accumulating total. These templates give
+# it what it wants by taking the maximum wattage seen in a period, which is close
+# enough for the purpose: the dashboard is there to answer "how much does this
+# machine draw", not to bill accurately.
+#
+# Requires the mqtt sink, and these helpers.
+
+template:
+  - sensor:
+      - name: "WattPulse peak draw"
+        unique_id: wattpulse_peak_draw
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >-
+          {{ states('sensor.wattpulse_host_power') | float(0) }}
+
+      - name: "WattPulse daily energy"
+        unique_id: wattpulse_daily_energy
+        unit_of_measurement: "kWh"
+        device_class: energy
+        state_class: total_increasing
+        # Wh over the period, from the peak of each hourly bucket.
+        state: >-
+          {{ expand('sensor.wattpulse_host_power') | map(attribute='state')
+             | map('float', default=0) | max | default(0) | round(1) }}
+
+      - name: "WattPulse worst sag"
+        unique_id: wattpulse_worst_sag
+        unit_of_measurement: "%"
+        state: >-
+          {{ states('sensor.wattpulse_host_sag_loaded') | float(0) }}
+
+      # Health is the number to watch over a year, not an hour. Below 80 percent of
+      # design is when a pack starts causing the sag an adapter gets blamed for.
+      - sensor:
+          - name: "WattPulse battery health"
+            unique_id: wattpulse_battery_health
+            unit_of_measurement: "%"
+            state_class: measurement
+            state: >-
+              {{ states('sensor.wattpulse_host_health') | float(0) }}
+
+    # Add these two to the energy dashboard configuration:
+    #   Power:  WattPulse peak draw
+    #   Energy: WattPulse daily energy
+    #
+    # For a fleet, loop over the devices and substitute the host suffix in each
+    # entity id. WattPulse's own report is better for the long term view:
+    #   wattpulse --report-history --days 90
