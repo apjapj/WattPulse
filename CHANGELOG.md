@@ -11,6 +11,8 @@ monitoring. The v3 command line still works, with these additions to it:
 
 ### Added
 
+- `wattpulse.sh` is split into `lib/measure.sh`, `lib/events.sh`, `lib/render.sh` and
+  `lib/cli.sh`. Behaviour is unchanged, and the tool now also works through a symlink.
 - An ASCII banner on `--help` and `--doctor`, and a compact one on the dashboard header.
 - README sample output and recipes (cron, Nagios style checks, report capture).
 - Sink subsystem for external systems, with eleven built in sinks: `influxdb`,

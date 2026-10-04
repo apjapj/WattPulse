@@ -384,6 +384,11 @@ If WattPulse reports a brownout:
 
 ## Development
 
+Layout: `wattpulse.sh` holds the defaults, global state and entry point, and sources four modules from
+`lib/`: `measure.sh` (maths, sensors, sample accounting, verdict), `events.sh` (journal, payload, sink
+dispatch), `render.sh` (dashboard, process lifecycle, summary) and `cli.sh` (help, arguments, config,
+`--doctor`, `--selftest`). `lib/common.sh` is the helper library for sinks in `plugins/`.
+
 ```bash
 make test          # ./tests/run-tests.sh, no hardware and no root needed
 make lint          # shellcheck over the tool, the sinks and the tests

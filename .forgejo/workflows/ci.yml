@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           # shellcheck skips files it cannot classify, and a sink with no shebang would be one of
           # them, so every script is parsed explicitly as well.
-          for f in wattpulse.sh lib/common.sh tests/run-tests.sh plugins/*.sh; do
+          for f in wattpulse.sh lib/*.sh tests/run-tests.sh plugins/*.sh; do
             bash -n "$f"
             echo "parsed $f"
           done

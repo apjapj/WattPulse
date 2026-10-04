@@ -4,7 +4,7 @@ SHELL := /bin/bash
 SHELLCHECK ?= shellcheck
 SHELLCHECK_FLAGS ?= --severity=warning
 
-SHELL_SOURCES := wattpulse.sh lib/common.sh tests/run-tests.sh
+SHELL_SOURCES := wattpulse.sh $(wildcard lib/*.sh) tests/run-tests.sh
 SHELL_SINKS := $(wildcard plugins/*.sh)
 
 .PHONY: help test lint check selftest doctor clean
