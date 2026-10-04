@@ -1,103 +1,19 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.3.0
+# VERSION: 4.4.0
 # DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
 #              fault verdict engine, and plugin sinks for external dashboards.
 
+# shellcheck disable=SC2034
+# The modules are sourced in a loop, so shellcheck cannot follow them and cannot
+# see that a variable assigned here is read over there. Every SC2034 in this file
+# is therefore a false positive of the same kind the modules already declare.
+
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.3.0"
+readonly WATTPULSE_VERSION="4.4.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
-
-# Snapshot of the environment exactly as the caller provided it, taken before a
-# single default is applied. Without it there is no way to tell a variable the
-# caller exported from one this script defaulted, so load_config could not let
-# the environment win over a config file.
-declare -A WATTPULSE_ENV=()
-_wp_name=""
-for _wp_name in ${!WATTPULSE_@}; do
-    case $_wp_name in
-        WATTPULSE_ENV|WATTPULSE_VERSION|WATTPULSE_PROGNAME) continue ;;
-    esac
-    WATTPULSE_ENV[$_wp_name]=${!_wp_name-}
-done
-unset _wp_name
-
-# ---------------------------------------------------------------------------
-# Defaults. Every one of these can be overridden by the environment or by a
-# config file; see wattpulse.conf.example and docs/CONFIGURATION.md.
-# ---------------------------------------------------------------------------
-WATTPULSE_INTERVAL="${WATTPULSE_INTERVAL:-2}"
-WATTPULSE_SYSFS_ROOT="${WATTPULSE_SYSFS_ROOT:-/sys/class/power_supply}"
-WATTPULSE_SAG_WARN_PCT="${WATTPULSE_SAG_WARN_PCT:-15.0}"
-WATTPULSE_SAG_INFO_PCT="${WATTPULSE_SAG_INFO_PCT:-5.0}"
-WATTPULSE_FLOOR_RATIO="${WATTPULSE_FLOOR_RATIO:-0.90}"
-WATTPULSE_NOMINAL_V="${WATTPULSE_NOMINAL_V:-}"
-WATTPULSE_HEALTH_WARN_PCT="${WATTPULSE_HEALTH_WARN_PCT:-80}"
-WATTPULSE_PLUGINS="${WATTPULSE_PLUGINS:-}"
-WATTPULSE_PLUGIN_DIR="${WATTPULSE_PLUGIN_DIR:-}"
-WATTPULSE_PLUGIN_TIMEOUT="${WATTPULSE_PLUGIN_TIMEOUT:-5}"
-WATTPULSE_JOURNAL_FILTER="${WATTPULSE_JOURNAL_FILTER:-battery|acpi|power|under-voltage|voltage|backlight|thermal|throttl|over-current|overheat}"
-WATTPULSE_EVENT_LOG="${WATTPULSE_EVENT_LOG:-/tmp/wattpulse_events.log}"
-WATTPULSE_PLUGIN_LOG="${WATTPULSE_PLUGIN_LOG:-/tmp/wattpulse_plugins.log}"
-WATTPULSE_TAIL_LINES="${WATTPULSE_TAIL_LINES:-8}"
-WATTPULSE_FLOOR_HYSTERESIS="${WATTPULSE_FLOOR_HYSTERESIS:-2}"
-WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$HOME/.local/state/wattpulse/history.csv}"
-WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
-# Rail noise, as a percentage of the mean voltage. A supply whose capacitors are
-# drying out shows this long before it browns out.
-WATTPULSE_RIPPLE_WARN_PCT="${WATTPULSE_RIPPLE_WARN_PCT:-3.0}"
-WATTPULSE_RIPPLE_MIN_SAMPLES="${WATTPULSE_RIPPLE_MIN_SAMPLES:-4}"
-# What a worn pack cost, in currency per watt hour. The default is a mid range
-# replacement cell price, and it exists to turn a percentage into a number.
-WATTPULSE_CAPACITY_COST_MILLI_PER_WH="${WATTPULSE_CAPACITY_COST_MILLI_PER_WH:-350}"
-# Consecutive loaded samples with a charging pack and no movement in its charge
-# state, before the stall is called a fault.
-WATTPULSE_CHARGE_STALL_SAMPLES="${WATTPULSE_CHARGE_STALL_SAMPLES:-3}"
-# USB-C renegotiations in one session before the dock or cable is called flaky.
-WATTPULSE_PD_FLAP_MAX="${WATTPULSE_PD_FLAP_MAX:-4}"
-
-# Exit codes, documented in README.md.
-readonly EXIT_OK=0
-readonly EXIT_FAULT=1
-readonly EXIT_INTERMITTENT=2
-readonly EXIT_USAGE=3
-
-# ---------------------------------------------------------------------------
-# Runtime state set from the command line.
-# ---------------------------------------------------------------------------
-RUN_STRESS=false
-STRESS_SECS=30
-SAVE_LOG=false
-LOG_FILE=""
-REPORT_FILE=""
-JSONL_TARGET=""
-METRICS_FILE=""
-HISTORY_FILE=""
-DOCTOR_JSON=false
-EXPLAIN_ONLY=false
-TEST_SINK=""
-REPORT_HISTORY=false
-HISTORY_TAG=""
-COMPARE_TAGS=""
-LIST_TAGS=false
-HISTORY_DAYS=90
-EXPLAIN_EXIT=0
-PLUGIN_LIST=""
-PLUGINS_DISABLED=false
-SUSPEND_IDLE_DIM=true
-WATCH_JOURNAL=true
-SHOW_DASHBOARD=true
-USE_COLOR=true
-RUN_ONCE=false
-DOCTOR=false
-SELFTEST=false
-LIST_PLUGINS=false
-RUN_DURATION=0
-START_TIME=0
-CONFIG_FILE=""
-CONFIG_LOADED=""
 
 # Where the tool and its libraries live. A checkout keeps lib/ beside the script;
 # an install puts the script in bin and the libraries under share, so both layouts
@@ -108,7 +24,7 @@ LIB_ROOT=""
 for _wp_candidate in "$SELF_DIR" "$SELF_DIR/.." "$SELF_DIR/../share/wattpulse" \
                      "$SELF_DIR/../share" "$SELF_DIR/../lib/wattpulse" \
                      /usr/local/share/wattpulse /usr/share/wattpulse; do
-    if [[ -r "$_wp_candidate/lib/measure.sh" ]]; then
+    if [[ -r "$_wp_candidate/lib/core/measure.sh" ]]; then
         LIB_ROOT=$(cd -- "$_wp_candidate" && pwd -P)
         break
     fi
@@ -116,148 +32,80 @@ done
 unset _wp_candidate
 if [[ -z $LIB_ROOT ]]; then
     printf 'wattpulse: cannot find the wattpulse libraries.\n' >&2
-    printf 'Looked for lib/measure.sh next to %s and under share/wattpulse.\n' "$SELF_DIR" >&2
+    printf 'Looked for lib/core/measure.sh next to %s and under share/wattpulse.\n' "$SELF_DIR" >&2
     printf 'Run the tool from a checkout, or reinstall with "make install".\n' >&2
     exit 3
 fi
 
-FINISHED=false
-INFO_MODE=false
-TERMINATE_CODE=0
-STRESS_PID=""
-STRESS_DEADLINE=0
-STRESS_FINISHED=false
-PLUGIN_ERRORS=0
-PLUGIN_SKIPPED=0
-FAULT_EMITTED=false
-PREV_ROWS=0
-WATCH_PID=""
-FIFO_PATH=""
-FIFO_FD=""
-
-ORIG_MATE_DIM=""
-MATE_DIM_SUSPENDED=false
-XSET_SUSPENDED=false
-ORIG_XSET_TIMEOUT=""
-ORIG_XSET_CYCLE=""
-
-
-
-
-MIN_V_UV=0
-MAX_V_UV=0
-IDLE_MAX_V_UV=0
-IDLE_MIN_V_UV=0
-LOAD_MAX_V_UV=0
-LOAD_MIN_V_UV=0
-MIN_PERC=0
-MAX_PERC=0
-LAST_VOLT_UV=0
-LAST_PERC=0
-LAST_CURRENT_UA=0
-PS_VOLT_UV=0
-PS_PERC=""
-PS_STATE=""
-PS_CURRENT_UA=""
-PS_POWER_MW=""
-PS_HEALTH_PCT=""
-PS_CYCLES=""
-PS_ONLINE=""
-NOMINAL_V_UV=0
-VOLT_FLOOR_UV=0
-FLOOR_BREACH=false
-FLOOR_BREACH_SINCE=""
-UPOWER_BAT=""
-AC_PRESENT=0
-ON_BATTERY=""
-WATTPULSE_READER_DIR=""
-WATTPULSE_HWMON_ROOT="${WATTPULSE_HWMON_ROOT:-/sys/class/hwmon}"
-FLOOR_LABEL=""
-EVENT_TOTAL=0
-SAMPLE_COUNT=0
-SAMPLE_COUNT_IDLE=0
-SAMPLE_COUNT_LOAD=0
-
-
-
-declare -A EVENT_KINDS=()
-declare -a EVENT_TAIL=()
-declare -a ACTIVE_PLUGINS=()
-declare -a PLUGIN_SCRIPTS=()
-declare -a PLUGIN_EVENTS=()
-declare -a PLUGIN_STATUS=()
-
 # ---------------------------------------------------------------------------
-# Output helpers. Colour is opt-out (--no-color, NO_COLOR) and never used when
-# stdout is not a terminal, so logs and CI output stay clean.
+# Modules. The tool is split by concern, and the directories name the concern:
+#
+#   core/     configuration, runtime state, measurement and the verdict
+#   readers/  one file per source of truth, behind one contract
+#   events/   journal capture, and the payload it produces
+#   sinks/    where a payload goes: plugin sinks, the textfile collector, JSONL
+#   ui/       the live dashboard, the session summary, child process lifecycle
+#   cli/      usage text and argument parsing
+#   modes/    one file per thing the tool can do instead of monitor
+#
+# The order is not alphabetical by accident. Configuration and state come first
+# because everything else reads them, then the helpers, then the modules that
+# read what the helpers computed. Every module shares one set of globals.
+#
+# lib/common.sh stays at the top of lib/ rather than in a directory because it is
+# also the sink SDK: the plugins source it, so its path is part of the contract
+# with third party sinks and cannot move.
 # ---------------------------------------------------------------------------
-init_colors() {
-    if [[ -t 1 && $USE_COLOR == true && -z ${NO_COLOR:-} ]]; then
-        C_RESET=$'\033[0m'; C_BOLD=$'\033[1m'; C_DIM=$'\033[2m'
-        C_RED=$'\033[31m'; C_GREEN=$'\033[32m'; C_YELLOW=$'\033[33m'; C_CYAN=$'\033[36m'
-    else
-        C_RESET=""; C_BOLD=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
-    fi
-}
-
-C_RESET=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
-init_colors
-
-ABORTED=false
-
-# ---------------------------------------------------------------------------
-# Banner. Printed by --help and --doctor, and as a compact header on the
-# dashboard. Plain ASCII so it survives any terminal, log or CI console.
-# ---------------------------------------------------------------------------
-banner() {
-    printf '%s%s%s\n' "$C_CYAN" '__        __    _   _   ____        _          ' "$C_RESET"
-    printf '%s%s%s\n' "$C_CYAN" '\ \      / /_ _| |_| |_|  _ \ _   _| |___  ___ ' "$C_RESET"
-    printf '%s%s%s\n' "$C_CYAN" ' \ \ /\ / / _` | __| __| |_) | | | | / __|/ _ \' "$C_RESET"
-    printf '%s%s%s\n' "$C_CYAN" '  \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/' "$C_RESET"
-    printf '%s%s%s\n' "$C_CYAN" '   \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|' "$C_RESET"
-    printf '%s%s%s\n' "$C_YELLOW" '_____/\______/\/\_____/\_______/\/\/\___________/\_____' "$C_RESET"
-    printf '%s  trust your budget power supply   v%s%s\n' "$C_DIM" "$WATTPULSE_VERSION" "$C_RESET"
-}
-
-banner_compact() {
-    printf '%s%s%s %s%s%s' "$C_YELLOW" '_/\/\_/\_' "$C_RESET" "$C_CYAN" "WattPulse v$WATTPULSE_VERSION" "$C_RESET"
-}
-
-msg()  { printf '%s\n' "${C_CYAN}==>${C_RESET} $*"; }
-warn() { printf '%s\n' "${C_YELLOW}[warn]${C_RESET} $*" >&2; }
-err()  { printf '%s\n' "${C_RED}[error]${C_RESET} $*" >&2; }
-die()  { ABORTED=true; err "$*"; exit "$EXIT_USAGE"; }
-
-usage_error() {
-    ABORTED=true
-    err "$*"
-    printf 'Try %s --help.\n' "${0##*/}" >&2
-    exit "$EXIT_USAGE"
-}
-
-have() { command -v "$1" &>/dev/null; }
-
-# ---------------------------------------------------------------------------
-# Modules. The tool is split by concern; all of them share the globals above.
-# ---------------------------------------------------------------------------
+# Where the readers live, which for an installed tool is beside these modules.
 WATTPULSE_READER_DIR="${WATTPULSE_READER_DIR:-$LIB_ROOT/lib/readers}"
-# The sink library is shared on purpose: the Prometheus renderer and the label
-# escaper live there, so the tool and the pushgateway sink cannot drift apart.
+
 # shellcheck source=lib/common.sh
 . "$LIB_ROOT/lib/common.sh"
-# shellcheck source=lib/measure.sh
-. "$LIB_ROOT/lib/measure.sh"
-# shellcheck source=lib/events.sh
-. "$LIB_ROOT/lib/events.sh"
-# shellcheck source=lib/render.sh
-. "$LIB_ROOT/lib/render.sh"
-# shellcheck source=lib/history.sh
-. "$LIB_ROOT/lib/history.sh"
-# shellcheck source=lib/cli.sh
-. "$LIB_ROOT/lib/cli.sh"
-# The contract first, then every reader in the directory, in name order.
-# shellcheck source=lib/readers/_contract.sh
-. "$LIB_ROOT/lib/readers/_contract.sh"
+
+# Sourced in a loop rather than through a helper function on purpose. A file
+# sourced inside a function has its top level declarations become function local,
+# which silently empties every array and global the modules share.
+for _wp_module in \
+    lib/core/state.sh \
+    lib/core/measure.sh \
+    lib/cli/help.sh \
+    lib/cli/args.sh \
+    lib/events/journal.sh \
+    lib/events/payload.sh \
+    lib/sinks/plugins.sh \
+    lib/sinks/dispatch.sh \
+    lib/sinks/writers.sh \
+    lib/ui/dashboard.sh \
+    lib/ui/process.sh \
+    lib/ui/summary.sh \
+    lib/modes/history.sh \
+    lib/modes/compare.sh \
+    lib/modes/explain.sh \
+    lib/modes/doctor.sh \
+    lib/modes/plugins-mode.sh \
+    lib/modes/test-sink.sh \
+    lib/modes/selftest.sh \
+    lib/readers/_contract.sh
+do
+    if [[ ! -r "$LIB_ROOT/$_wp_module" ]]; then
+        printf 'wattpulse: missing module %s\n' "$_wp_module" >&2
+        printf 'The library is incomplete. Reinstall it, or run from a checkout.\n' >&2
+        exit 3
+    fi
+    # shellcheck disable=SC1090
+    . "$LIB_ROOT/$_wp_module"
+done
+unset _wp_module
+
+# Readers load in name order, which is why they are numbered, and the contract
+# has to be in place before the first one is read.
+for _wp_reader in "$WATTPULSE_READER_DIR"/*.sh; do
+    [[ -r $_wp_reader ]] || continue
+    # shellcheck disable=SC1090
+    . "$_wp_reader"
+done
+unset _wp_reader
+
 reader_load
 
 # ---------------------------------------------------------------------------

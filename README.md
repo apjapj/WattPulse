@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.3.0**
+Current version: **v4.4.0**
 
 ## Historical origins
 
@@ -484,10 +484,21 @@ If WattPulse reports a brownout:
 
 ## Development
 
-Layout: `wattpulse.sh` holds the defaults, global state and entry point, and sources four modules from
-`lib/`: `measure.sh` (maths, sensors, sample accounting, verdict), `events.sh` (journal, payload, sink
-dispatch), `render.sh` (dashboard, process lifecycle, summary) and `cli.sh` (help, arguments, config,
-`--doctor`, `--selftest`). `lib/common.sh` is the helper library for sinks in `plugins/`.
+Layout: `wattpulse.sh` is the entry point and sources everything else. The library is split by concern,
+and the directory names are the concern:
+
+| Directory | Holds |
+| :--- | :--- |
+| `lib/core/` | Configuration defaults, every runtime global, and the measurement and verdict code |
+| `lib/readers/` | One file per source of truth, behind one contract |
+| `lib/events/` | Journal capture, and the payload it produces |
+| `lib/sinks/` | Where a payload goes: plugin sinks, the node_exporter textfile, JSONL |
+| `lib/ui/` | The live dashboard, the session summary, child process lifecycle |
+| `lib/cli/` | Usage text and argument parsing |
+| `lib/modes/` | One file per thing the tool does instead of monitor: history, compare, explain, doctor, selftest, test-sink |
+
+`lib/common.sh` stays at the top of `lib/` on purpose: it is also the helper library that sinks in
+`plugins/` source, so its path is part of the contract with third party sinks and cannot move.
 
 ```bash
 make test          # ./tests/run-tests.sh, no hardware and no root needed

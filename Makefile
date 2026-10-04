@@ -17,8 +17,14 @@ MANDIR := $(DESTDIR)$(PREFIX)/share/man/man1
 UNITDIR := $(DESTDIR)/etc/systemd/system
 SYSCONFDIR := $(DESTDIR)/etc
 
-SHELL_SOURCES := wattpulse.sh lib/common.sh lib/cli.sh lib/events.sh lib/history.sh \
-                 lib/measure.sh lib/render.sh tests/run-tests.sh
+# The library is split by concern and the directories name the concern, so the
+# lint and install lists follow the tree rather than an enumeration that drifts
+# out of date the first time a module is added.
+LIB_DIRS := core cli events sinks ui modes
+SHELL_LIB := lib/common.sh $(wildcard lib/core/*.sh) $(wildcard lib/cli/*.sh) \
+             $(wildcard lib/events/*.sh) $(wildcard lib/sinks/*.sh) \
+             $(wildcard lib/ui/*.sh) $(wildcard lib/modes/*.sh)
+SHELL_SOURCES := wattpulse.sh $(SHELL_LIB) tests/run-tests.sh
 SHELL_READERS := $(wildcard lib/readers/*.sh)
 SHELL_SINKS := $(wildcard plugins/*.sh)
 SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh) \
@@ -70,7 +76,9 @@ install:
 	install -d $(BINDIR) $(LIBDIR) $(DOCDIR) $(MANDIR) $(SYSCONFDIR)
 	install -m 0755 wattpulse.sh $(BINDIR)/wattpulse
 	install -d $(LIBDIR)/lib/readers $(LIBDIR)/plugins
+	@for d in $(LIB_DIRS); do install -d $(LIBDIR)/lib/$$d; done
 	install -m 0644 lib/*.sh $(LIBDIR)/lib/
+	@for d in $(LIB_DIRS); do install -m 0644 lib/$$d/*.sh $(LIBDIR)/lib/$$d/; done
 	install -m 0644 lib/readers/*.sh $(LIBDIR)/lib/readers/
 	install -m 0644 plugins/*.sh $(LIBDIR)/plugins/
 	install -m 0755 plugins/*.sh $(LIBDIR)/plugins/
@@ -101,7 +109,7 @@ install-units:
 install-config:
 	@echo "install would create:"
 	@echo "  $(BINDIR)/wattpulse"
-	@echo "  $(LIBDIR)/lib/readers/*.sh"
+	@echo "  $(LIBDIR)/lib/*.sh and $(LIBDIR)/lib/{core,cli,events,sinks,ui,modes,readers}/*.sh"
 	@echo "  $(LIBDIR)/plugins/*.sh"
 	@echo "  $(DOCDIR)/README.md, CHANGELOG.md, *.md, grafana/*.json"
 	@echo "  $(MANDIR)/wattpulse.1"

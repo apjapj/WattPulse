@@ -541,7 +541,7 @@ test_case "sources: every script parses" && {
     # the tool and its sinks and tests are made of.
     bad=""
     file=""
-    for file in wattpulse.sh lib/*.sh lib/readers/*.sh plugins/*.sh \
+    for file in wattpulse.sh lib/*.sh lib/*/*.sh plugins/*.sh \
                 tests/run-tests.sh tests/readers/*.sh tests/features/*.sh \
                 tests/prometheus/*.sh packaging/completions/wattpulse.bash; do
         [[ -r $file ]] || continue

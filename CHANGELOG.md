@@ -4,6 +4,44 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.4.0
+
+The library is arranged by concern. No behaviour changes: the same tests, the
+same output, the same exit codes.
+
+### Changed
+
+- `lib/` is now split into directories named for what they hold: `core/`,
+  `readers/`, `events/`, `sinks/`, `ui/`, `cli/` and `modes/`. Finding the code
+  that draws a line, parses an argument or writes a metric no longer means
+  reading four files to work out which one is responsible.
+- `lib/events.sh` was four concerns in one file: journal capture, payload
+  assembly, plugin discovery and dispatch, and the file writers. It is now
+  `lib/events/journal.sh`, `lib/events/payload.sh`, `lib/sinks/plugins.sh`,
+  `lib/sinks/dispatch.sh` and `lib/sinks/writers.sh`.
+- `lib/render.sh` is now `lib/ui/dashboard.sh`, `lib/ui/process.sh` and
+  `lib/ui/summary.sh`.
+- `lib/history.sh` held four modes and is now `lib/modes/history.sh`,
+  `lib/modes/compare.sh`, `lib/modes/explain.sh`, `lib/modes/test-sink.sh`,
+  plus `lib/modes/doctor.sh`, `lib/modes/plugins-mode.sh` and
+  `lib/modes/selftest.sh` which came out of `lib/cli.sh`.
+- `lib/cli.sh` is now `lib/cli/help.sh` and `lib/cli/args.sh`.
+- The defaults and every runtime global moved out of `wattpulse.sh` into
+  `lib/core/state.sh`, so the entry point is only the entry point. That file is
+  also the honest answer to "what is this tool holding between samples".
+- `lib/measure.sh` moved to `lib/core/measure.sh`.
+
+### Notes
+
+- `lib/common.sh` deliberately stays where it is. It is also the sink SDK that
+  third party plugins source, so its path is part of a published contract and
+  cannot move.
+- Modules are sourced in a loop, which shellcheck cannot follow, so `wattpulse.sh`
+  and each module declare the same SC2034 exemption the modules already had.
+- `make install` and the CI parse check follow the tree rather than an
+  enumeration, so adding a module no longer means remembering to add it in two
+  more places.
+
 ## 4.3.0
 
 Why the clocks moved, what the pack is doing, and what the wear costs. A sag
