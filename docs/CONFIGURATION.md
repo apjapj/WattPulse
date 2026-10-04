@@ -163,6 +163,39 @@ hysteresis they need, so they are not counted twice.
 `WATTPULSE_ALERT_COOLDOWN` applies per cause. A flapping connector does not
 suppress a stalled pack, because they are different faults with different fixes.
 
+## Comparing two labelled setups
+
+`wattpulse --history --tag NAME` labels a session, and `--report-history --compare A,B` reads
+the two groups back:
+
+```bash
+wattpulse --stress --once --history --tag dock
+wattpulse --stress --once --history --tag undock
+wattpulse --report-history --compare dock,undock
+```
+
+Load sag is the figure that shows a dock, so it is what the verdict is built on, and the
+output is arranged to make it hard to misread:
+
+- **The spread inside each group** is printed next to the medians, because a median on its own
+  is not a comparison.
+- **A difference is only called real when the gap is wider than the movement inside a group.**
+  Day to day variation on a single machine is routinely larger than the effect being looked
+  for, and a gap inside that range is weather.
+- **Fewer than three sessions in the thinnest group is reported as not enough to tell.** The
+  spread is not measurable at that size either, so there would be nothing to compare against.
+- **Only loaded sessions are compared when any label has them.** `sag_loaded_pct` quietly
+  falls back to the overall sag when a session took no load test, which is the right thing
+  for a single reading and the wrong thing to average. The history file records how many
+  loaded samples each row came from, so rows without one are left out.
+- **If only some labels recorded a load test, no comparison is made.** One group measured
+  under load and the other at idle are not two points on one scale.
+- **When no label recorded a load test at all**, the comparison still runs on overall sag and
+  says that is what it is doing.
+
+Nothing is switched, unplugged or cycled to produce a comparison. The labels record what you
+already did; the tool only reads them.
+
 ## Output
 
 | Key | Default | Notes |

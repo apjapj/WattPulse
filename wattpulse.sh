@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.5.0
+# VERSION: 4.6.0
 # DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
 #              fault verdict engine, and plugin sinks for external dashboards.
 
@@ -12,7 +12,7 @@
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.5.0"
+readonly WATTPULSE_VERSION="4.6.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Where the tool and its libraries live. A checkout keeps lib/ beside the script;

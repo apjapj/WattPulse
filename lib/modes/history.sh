@@ -19,9 +19,17 @@
 # Written only when --history is asked for, never as a side effect of monitoring,
 # because writing into a user's home directory unasked is not a diagnostic's job.
 # ---------------------------------------------------------------------------
-# tag is last so a file written before it existed still parses: the reader counts
-# the header columns rather than assuming a position.
-HISTORY_HEADER="date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach,tag"
+# tag and samples_load are appended rather than inserted, so a file written before
+# either existed still parses: the reader counts the header columns rather than
+# assuming a position.
+#
+# samples_load exists because sag_loaded_pct quietly falls back to the overall sag
+# when a session took no load sample. That is the right thing for a single reading
+# to report and the wrong thing to put in a column that later gets averaged, since
+# it mixes a measured loaded sag with a fallback that is not one. Recording how many
+# loaded samples a row came from lets a comparison use only the rows that really
+# measured what the column says.
+HISTORY_HEADER="date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach,tag,samples_load"
 
 # A tag goes into a CSV, so anything that could break the row is replaced. A comma
 # here would shift every later field into the wrong column, which is the same
@@ -67,7 +75,7 @@ history_append() {
             || { warn "cannot write $HISTORY_FILE, history disabled"; HISTORY_FILE=""; return 1; }
     fi
 
-    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
+    printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "$today" "$host" "${PS_SUPPLY_NAME:-unknown}" \
         "$(jdec "$LAST_VOLT_UV" 1000000 3)" \
         "$(sag_loaded_pct)" \
@@ -77,8 +85,29 @@ history_append() {
         "$( [[ -n ${ADAPTER_RATED_W:-} ]] && printf '%s' "${ADAPTER_RATED_W}" || printf 'null')" \
         "$VERDICT" "${VERDICT_CAUSE:-none}" \
         "$( $HAVE_PCT && printf '%s' "$LAST_PERC" || printf 'null')" \
-        "$FLOOR_BREACH" "$tag" >> "$HISTORY_FILE" 2>/dev/null \
+        "$FLOOR_BREACH" "$tag" "$SAMPLE_COUNT_LOAD" >> "$HISTORY_FILE" 2>/dev/null \
         || warn "cannot append to $HISTORY_FILE"
+    return 0
+}
+
+# history_column_index <file> <column name> : its 1 based position, or 0 if absent.
+# Columns are appended, never inserted, so the position of an old column is stable
+# but the position of a new one is not. Looking the name up is what keeps a reader
+# working across every version of the file.
+history_column_index() {
+    local header
+    header=$(head -1 "$1" 2>/dev/null) || return 1
+    local -a names=()
+    local IFS=,
+    read -r -a names <<< "$header"
+    local i
+    for i in "${!names[@]}"; do
+        if [[ ${names[$i]} == "$2" ]]; then
+            printf '%d' "$(( i + 1 ))"
+            return 0
+        fi
+    done
+    printf '0'
     return 0
 }
 
@@ -144,8 +173,38 @@ median_tenths() {
 median_of() {
     local m
     m=$(median_tenths "$@") || return 1
-    [[ $m =~ ^-?[0-9]+$ ]] || return 1
+    [[ $m =~ ^[0-9]+$ ]] || return 1
     printf '%d.%d' "$(( m / 10 ))" "$(( m % 10 ))"
+}
+
+# spread_tenths <values...> : "min max" in tenths, or fail when there is no number.
+#
+# A median on its own is not a comparison. Two groups can have medians a few points
+# apart while each group moves further than that on its own from day to day, in
+# which case the gap is weather rather than a dock. The spread inside a group is the
+# honest scale to measure a gap between groups against, and it costs one sort.
+spread_tenths() {
+    local -a sorted=()
+    local v
+    for v in "$@"; do
+        [[ $v =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || continue
+        split_decimal "$v"
+        sorted+=( $(( D_WHOLE * 10 + D_FRAC / 100000 )) )
+    done
+    (( ${#sorted[@]} == 0 )) && return 1
+    printf '%s\n' "${sorted[@]}" | sort -n \
+        | awk 'NR == 1 { lo = $1 } { hi = $1 } END { printf "%d %d\n", lo, hi }'
+}
+
+# tenths_pct <tenths> : a percentage with one decimal, for reading rather than maths.
+# Negative handled explicitly because bash truncates toward zero, so -35 tenths is
+# -3.5 and not the "-3.-5" that a plain remainder would print.
+tenths_pct() {
+    local t=$1 whole=$(( $1 / 10 )) frac=$(( $1 % 10 )) sign=""
+    (( t < 0 )) && sign="-"
+    (( whole < 0 )) && whole=$(( -whole ))
+    (( frac < 0 )) && frac=$(( -frac ))
+    printf '%s%d.%d' "$sign" "$whole" "$frac"
 }
 
 report() {
@@ -162,9 +221,12 @@ report() {
 
     # A file written before the tag column has one field fewer, and hard coding
     # the position would shift every column after it.
-    local tag_col=14 header
+    local header tag_col
     header=$(head -1 "$file")
-    [[ $header == *,tag ]] || tag_col=13
+    # Found by name rather than assumed, because columns have been appended over the
+    # life of the format and a file written today is not the shape of a file written
+    # last year. 0 means the column is not there at all.
+    tag_col=$(history_column_index "$file" tag)
 
     local -a volts=() healths=() sags=() dates=() tags=()
     local line tag=""
@@ -175,7 +237,7 @@ report() {
         [[ -n $cutoff && $d < $cutoff ]] && continue
         dates+=("$d"); volts+=("$v")
         sags+=("$sag"); healths+=("$hp")
-        if (( tag_col == 14 )); then tags+=("$tag"); else tags+=(""); fi
+        if (( tag_col > 0 )); then tags+=("$tag"); else tags+=(""); fi
     done < "$file"
 
     printf '%s\n' "$HISTORY_HEADER"

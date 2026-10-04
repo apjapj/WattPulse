@@ -616,7 +616,9 @@ done
 rows=$(wc -l < "$hist")
 assert_eq "both labels are recorded on the same day" "$rows" "3"
 last=$(tail -1 "$hist")
-if [[ ${last##*,} == undock ]]; then
+# By name, not by position from the end: columns are appended over the life of the
+# format, so the tag is no longer the last field.
+if [[ $(cut -d, -f14 <<< "$last") == undock ]]; then
     ok "the label lands in the tag column"
 else
     no "the label lands in the tag column" "$last"
@@ -631,18 +633,79 @@ WATTPULSE_HISTORY="$hostile" WATTPULSE_EVENT_LOG="$WORK/e.log" \
 WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
     "$WP" --once --history --tag 'a,b"c' >/dev/null 2>&1
 cols=$(head -1 "$hostile" | awk -F, '{print NF}')
-assert_eq "the header has the full column count" "$cols" "14"
+assert_eq "the header has the full column count" "$cols" "15"
 rowcols=$(sed -n '2p' "$hostile" | awk -F, '{print NF}')
-assert_eq "a hostile label does not shift the columns" "$rowcols" "14"
-lastfield=$(sed -n '2p' "$hostile" | awk -F, '{print $NF}')
+assert_eq "a hostile label does not shift the columns" "$rowcols" "15"
+lastfield=$(sed -n '2p' "$hostile" | cut -d, -f14)
 assert_eq "the hostile label is stored sanitised" "$lastfield" "a_b_c"
 
 out=$(WATTPULSE_HISTORY="$hist" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
 assert_contains "the comparison names both groups" "$out" "dock"
 assert_contains "the comparison reports medians" "$out" "med sag"
-assert_contains "the comparison explains how to read itself" "$out" "number a dock moves"
+assert_contains "the comparison names the difference" "$out" "points of sag"
 assert_missing "the comparison is not an unplug instruction" "$out" "unplug"
 assert_missing "the comparison never switches anything" "$out" "switch off"
+
+# A comparison that cannot say "I do not know yet" is a story, not a measurement.
+# These build history by hand, because the point is the shape of the data rather
+# than anything the tool produced.
+cmp_hist() { # cmp_hist <file> <tag:sag:samples_load>...
+    local file=$1; shift
+    local host
+    host=$(hostname 2>/dev/null || cat /etc/hostname 2>/dev/null || printf unknown)
+    local i=0
+    {
+        printf 'date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach,tag,samples_load\n'
+        for row in "$@"; do
+            i=$(( i + 1 ))
+            local tag=${row%%:*} rest=${row#*:} sag=${row#*:} loaded=${row##*:}
+            sag=${sag%:*}
+            printf '2026-10-%02d,%s,BAT0,12.600,%s,71.92,412,11.6,null,HEALTHY,,84,false,%s,%s\n' \
+                "$i" "$host" "$sag" "$tag" "$loaded"
+        done
+    } > "$file"
+}
+
+cmp_hist "$WORK/cmp_noise.csv" dock:4.2:4 dock:6.3:4 dock:2.1:4 dock:5.0:4 dock:3.4:4 \
+                              undock:0.9:4 undock:1.4:4 undock:0.4:4 undock:1.9:4
+out=$(WATTPULSE_HISTORY="$WORK/cmp_noise.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+# The medians are 3.1 points apart, but the dock group on its own moves 4.2, so
+# the gap is inside the noise and must not be called a dock.
+assert_contains "a gap inside the noise is not called real" "$out" "not shown to be real"
+assert_contains "the movement inside each group is shown" "$out" "moves by itself"
+
+cmp_hist "$WORK/cmp_real.csv" dock:4.2:4 dock:4.0:4 dock:4.4:4 dock:4.1:4 \
+                              undock:0.9:4 undock:1.1:4 undock:0.8:4 undock:1.0:4
+out=$(WATTPULSE_HISTORY="$WORK/cmp_real.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+assert_contains "a gap wider than the noise is called real" "$out" "probably real"
+
+cmp_hist "$WORK/cmp_thin.csv" dock:9.0:4 undock:1.0:4
+out=$(WATTPULSE_HISTORY="$WORK/cmp_thin.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+# One session each: an eight point gap means nothing when nothing is known about
+# the variation, so this must refuse rather than confirm.
+assert_contains "one session per label concludes nothing" "$out" "not yet"
+
+# One side measured under load and the other at idle are not two points on one
+# scale, so this has to refuse rather than produce a confident difference.
+cmp_hist "$WORK/cmp_mixed.csv" dock:9.0:0 undock:1.0:4 dock:8.5:0 dock:9.1:0 \
+                              undock:0.9:4 undock:1.1:4 undock:1.0:4
+out=$(WATTPULSE_HISTORY="$WORK/cmp_mixed.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+assert_contains "one side loaded and one not is refused" "$out" "Not comparing"
+assert_contains "the short label is named" "$out" "dock has no loaded session"
+
+# No load tests anywhere: the comparison still runs, on overall sag, and says so.
+cmp_hist "$WORK/cmp_noload.csv" dock:4.2:0 dock:4.0:0 dock:4.4:0 dock:4.1:0 \
+                              undock:0.9:0 undock:1.1:0 undock:0.8:0 undock:1.0:0
+out=$(WATTPULSE_HISTORY="$WORK/cmp_noload.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+assert_contains "with no load test anywhere it still compares" "$out" "overall sag figures"
+assert_contains "and says the figures are not loaded ones" "$out" "rather"
+
+out=$(WATTPULSE_HISTORY="$WORK/cmp_real.csv" NO_COLOR=1 "$WP" --report-history --compare dock,holiday 2>&1)
+assert_contains "an unknown label does not fabricate a comparison" "$out" "Only dock has sessions"
+assert_missing "and no difference is invented for it" "$out" "points of sag"
+
+out=$(WATTPULSE_HISTORY="$WORK/cmp_absent.csv" NO_COLOR=1 "$WP" --report-history --compare dock,undock 2>&1)
+assert_contains "a history with no matching rows is explained" "$out" "No history yet"
 
 out=$(WATTPULSE_HISTORY="$hist" NO_COLOR=1 "$WP" --list-tags 2>&1)
 assert_contains "labels can be listed" "$out" "dock"
@@ -650,7 +713,7 @@ assert_contains "labels can be listed" "$out" "dock"
 # A history file written before the tag column existed must still read, or adding
 # the column would silently break every existing installation.
 old="$WORK/oldhistory.csv"
-head -1 "$hist" | sed 's/,tag$//' > "$old"
+head -1 "$hist" | sed -e 's/,tag$//' -e 's/,samples_load$//' > "$old"
 tail -n +2 "$hist" | cut -d, -f1-13 >> "$old"
 out=$(WATTPULSE_HISTORY="$old" NO_COLOR=1 "$WP" --report-history --days 400 2>&1)
 assert_contains "a history without a tag column still reads" "$out" "Health trend"

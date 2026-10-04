@@ -4,6 +4,35 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.6.0
+
+`--compare` can now say it does not know.
+
+### Fixed
+
+- **The comparison concluded things it had not earned.** It ended with a fixed line
+  saying that a gap of a couple of percent between two tags is a real difference and
+  not measurement noise. That was printed whatever the data was: one session per
+  label and it said the same thing as two months of sessions. It now prints the gap
+  explicitly, the spread inside each group, and a verdict that is computed from
+  those two numbers. A gap only reads as real when it is wider than the movement
+  inside a group on its own, and fewer than three sessions in the thinnest group is
+  reported as not enough to tell rather than as an answer.
+- **`sag_loaded_pct` mixes two quantities.** It falls back to the overall sag when a
+  session took no load test, which is right for a single reading and wrong in a
+  column that later gets averaged. The history file now records how many loaded
+  samples each row came from, and the comparison leaves the other rows out. When
+  only some labels recorded a load test no comparison is made at all, because one
+  group measured under load and the other at idle are not two points on one scale.
+- Column positions are looked up by name rather than hard coded. The tag column was
+  already found this way in one reader and assumed to be the last field in another,
+  which broke the moment a second column was appended after it.
+
+### Added
+
+- `samples_load` as the last history column, appended rather than inserted, so a file
+  written before it existed still parses.
+
 ## 4.5.0
 
 The 4.3 features were measured but not acted on. This makes them alert, and

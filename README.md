@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.5.0**
+Current version: **v4.6.0**
 
 ## Historical origins
 
@@ -49,10 +49,17 @@ doing, what the wear costs, and whether the dock makes a difference.
   configurable price per watt hour. A percentage is abstract; 24 Wh of an 87 Wh
   pack is a number someone budgets with.
 - **Labelled A/B history.** `--tag` labels a session, `--compare A,B` puts the two
-  sets of rows side by side with medians, and `--list-tags` shows what labels
-  exist. The tag is the last column, so a history file written before it existed
-  still reads. WattPulse never switches anything off to run an experiment: the
-  labels record what you did, and the comparison reads them.
+  sets of rows side by side, and `--list-tags` shows what labels exist. WattPulse
+  never switches anything off to run an experiment: the labels record what you did,
+  and the comparison reads them.
+
+  The comparison is built to be able to say it does not know. It shows the spread
+  inside each group, not just the medians, and only calls a difference real when
+  the gap between the groups is wider than the movement within a group on its own.
+  Two months of sessions can easily show a three point gap that is just weather, and
+  a tool that reported it as a dock would cost somebody a cable they did not need to
+  replace. One session per label is reported as not enough to tell, rather than as
+  the answer.
 
 ## What v4.1 adds
 
