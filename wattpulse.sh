@@ -60,7 +60,7 @@ REPORT_FILE=""
 JSONL_TARGET=""
 PLUGIN_LIST=""
 PLUGINS_DISABLED=false
-SUSPPEND_IDLE_DIM=true
+SUSPEND_IDLE_DIM=true
 WATCH_JOURNAL=true
 SHOW_DASHBOARD=true
 USE_COLOR=true
@@ -159,6 +159,24 @@ C_RESET=""; C_DIM=""; C_RED=""; C_GREEN=""; C_YELLOW=""; C_CYAN=""
 init_colors
 
 ABORTED=false
+
+# ---------------------------------------------------------------------------
+# Banner. Printed by --help and --doctor, and as a compact header on the
+# dashboard. Plain ASCII so it survives any terminal, log or CI console.
+# ---------------------------------------------------------------------------
+banner() {
+    printf '%s%s%s\n' "$C_CYAN" '__        __    _   _   ____        _          ' "$C_RESET"
+    printf '%s%s%s\n' "$C_CYAN" '\ \      / /_ _| |_| |_|  _ \ _   _| |___  ___ ' "$C_RESET"
+    printf '%s%s%s\n' "$C_CYAN" ' \ \ /\ / / _` | __| __| |_) | | | | / __|/ _ \' "$C_RESET"
+    printf '%s%s%s\n' "$C_CYAN" '  \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/' "$C_RESET"
+    printf '%s%s%s\n' "$C_CYAN" '   \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|' "$C_RESET"
+    printf '%s%s%s\n' "$C_YELLOW" '_____/\______/\/\_____/\_______/\/\/\___________/\_____' "$C_RESET"
+    printf '%s  trust your budget power supply   v%s%s\n' "$C_DIM" "$WATTPULSE_VERSION" "$C_RESET"
+}
+
+banner_compact() {
+    printf '%s%s%s %s%s%s' "$C_YELLOW" '_/\/\_/\_' "$C_RESET" "$C_CYAN" "WattPulse v$WATTPULSE_VERSION" "$C_RESET"
+}
 
 msg()  { printf '%s\n' "${C_CYAN}==>${C_RESET} $*"; }
 warn() { printf '%s\n' "${C_YELLOW}[warn]${C_RESET} $*" >&2; }
@@ -620,7 +638,7 @@ compute_verdict() {
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="capacity"
         VERDICT_EXIT=$EXIT_FAULT
-        VERDICT_REASON="battery capacity degraded to $(bp_str "$health") of design"
+        VERDICT_REASON="battery capacity degraded to $(bp_str "$health")% of design"
     elif bp_ge "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"; then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="sag"
@@ -1047,7 +1065,8 @@ render_dashboard() {
     fi
 
     row "$(rule '=')"
-    row "$(center "$WATTPULSE_PROGNAME DIAGNOSTIC DASHBOARD v$WATTPULSE_VERSION")"
+    local title="_/\/\_/\_ WattPulse v$WATTPULSE_VERSION  DIAGNOSTIC DASHBOARD"
+    row "$(printf '%*s%s' $(( (74 - ${#title}) / 2 )) '' "$(banner_compact)  DIAGNOSTIC DASHBOARD")"
     row "$(dim "  STATUS:  [$STATUS_LINE$stress_note]  elapsed $(hms "$elapsed")  samples $SAMPLE_COUNT  every ${WATTPULSE_INTERVAL}s")"
     row "$(rule '=')"
 
@@ -1176,7 +1195,7 @@ restore_idle_settings() {
 }
 
 suspend_idle_settings() {
-    $SUSPPEND_IDLE_DIM || return 0
+    $SUSPEND_IDLE_DIM || return 0
     if have gsettings && gsettings list-schemas 2>/dev/null | grep -q "org.mate.power-manager"; then
         ORIG_MATE_DIM=$(gsettings get org.mate.power-manager idle-dim-ac 2>/dev/null)
         if [[ -n $ORIG_MATE_DIM ]]; then
@@ -1242,7 +1261,7 @@ print_summary() {
         printf '  %-16s %-10s draw %s\n' "CURRENT:" "$(jdec "$LAST_CURRENT_UA" 1000000 3)A" "$(jdec "${PS_POWER_MW:-0}" 1000 3)W"
     fi
     if [[ -n ${PS_HEALTH_PCT:-} ]]; then
-        printf '  %-16s %s of design%s\n' "CAPACITY:" "$(bp_str "$PS_HEALTH_PCT")" "${PS_CYCLES:+ (${PS_CYCLES} cycles)}"
+        printf '  %-16s %s%% of design%s\n' "CAPACITY:" "$(bp_str "$PS_HEALTH_PCT")" "${PS_CYCLES:+ (${PS_CYCLES} cycles)}"
     fi
     printf '  %-16s total %s%%   idle %s%%   under load %s%%\n' "SAG:" "$sag_total" "$sag_idle" "$sag_loaded"
 
@@ -1372,8 +1391,9 @@ trap 'finish $?' EXIT
 # Help.
 # ---------------------------------------------------------------------------
 show_help() {
+    banner
+    printf '\n'
     cat << EOF
-${WATTPULSE_PROGNAME} DIAGNOSTIC TOOL v${WATTPULSE_VERSION}
 Universal Linux power diagnostics with sag analysis and dashboard sinks.
 
 USAGE: ${0##*/} [OPTION]
@@ -1466,7 +1486,7 @@ parse_args() {
                 STRESS_SECS=$2; RUN_STRESS=true; shift ;;
             --once) RUN_ONCE=true ;;
             --no-journal) WATCH_JOURNAL=false ;;
-            --no-dim) SUSPPEND_IDLE_DIM=false ;;
+            --no-dim) SUSPEND_IDLE_DIM=false ;;
             -l|--log-file) SAVE_LOG=true ;;
             -o|--report) need_value "$1" "${2:-}"; REPORT_FILE=$2; shift ;;
             --jsonl) need_value "$1" "${2:-}"; JSONL_TARGET=$2; shift ;;
@@ -1552,7 +1572,8 @@ validate_config() {
 # ---------------------------------------------------------------------------
 doctor() {
     local tool name script events status
-    printf '%s\n' "$WATTPULSE_PROGNAME doctor, v${WATTPULSE_VERSION}"
+    banner
+    printf '\n%s\n' "$WATTPULSE_PROGNAME doctor, v${WATTPULSE_VERSION}"
     printf '  %-16s %s\n' "script:" "$SELF_DIR/wattpulse.sh"
     printf '  %-16s %s\n' "config:" "${CONFIG_LOADED:-none loaded}"
     printf '  %-16s %s\n' "shell:" "$BASH_VERSION"

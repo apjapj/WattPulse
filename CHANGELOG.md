@@ -11,6 +11,8 @@ monitoring. The v3 command line still works, with these additions to it:
 
 ### Added
 
+- An ASCII banner on `--help` and `--doctor`, and a compact one on the dashboard header.
+- README sample output and recipes (cron, Nagios style checks, report capture).
 - Sink subsystem for external systems, with eleven built in sinks: `influxdb`,
   `pushgateway`, `homeassistant`, `ntfy`, `slack`, `discord`, `mqtt`,
   `healthchecks`, `uptime-kuma`, `webhook` and `command`. Enable with
@@ -57,6 +59,9 @@ monitoring. The v3 command line still works, with these additions to it:
 
 ### Fixed
 
+- The capacity verdict reason and the session summary now show the percent sign
+  (`71.92% of design`).
+- Renamed the misspelled internal flag `SUSPPEND_IDLE_DIM`.
 - `-l` and `--log-file` were parsed but never used: no log file was ever written.
   `-l` now writes a timestamped text log, and `--report` writes JSON.
 - `-t` and `--timer` did not validate their argument. `--timer abc` produced an

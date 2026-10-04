@@ -1,4 +1,12 @@
-# WattPulse
+```
+__        __    _   _   ____        _
+\ \      / /_ _| |_| |_|  _ \ _   _| |___  ___
+ \ \ /\ / / _` | __| __| |_) | | | | / __|/ _ \
+  \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
+   \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
+_____/\______/\/\_____/\_______/\/\/\___________/\_____
+  trust your budget power supply   v4.0.0
+```
 
 WattPulse is an intelligent, universal Linux power diagnostic utility. It bridges the gap between simple
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
@@ -73,7 +81,7 @@ sudo dnf install upower stress-ng curl xorg-x11-server-utils
 Then clone and run:
 
 ```bash
-git clone https://forgejo.example/apjapj/WattPulse.git
+git clone https://github.com/apjapj/WattPulse.git
 cd WattPulse
 ./wattpulse.sh --doctor
 ```
@@ -102,6 +110,115 @@ Headless, one JSON object per sample, forever, with sag pushed to InfluxDB:
 
 ```bash
 ./wattpulse.sh --quiet --jsonl /var/log/wattpulse.jsonl --plugins influxdb
+```
+
+### Sample output
+
+The banner above is shown by `--help` and `--doctor`, and a compact version heads the live dashboard.
+The outputs below were captured from the fixture trees in `tests/fixtures`, so you can reproduce each one
+on any machine without hardware by setting `WATTPULSE_SYSFS_ROOT`.
+
+A single reading (`--once`), here from a worn MacBook battery. The verdict is in the same object:
+
+```bash
+WATTPULSE_SYSFS_ROOT=tests/fixtures/macbook/power_supply ./wattpulse.sh --once | jq '{verdict, verdict_reason, voltage_v, health_pct, cycles}'
+```
+
+```json
+{
+  "verdict": "BROWNOUT",
+  "verdict_reason": "battery capacity degraded to 71.92% of design",
+  "voltage_v": 12.600,
+  "health_pct": 71.92,
+  "cycles": 412
+}
+```
+
+The live dashboard on a healthy machine, redrawn every interval:
+
+```
+==========================================================================
+             _/\/\_/\_ WattPulse v4.0.0  DIAGNOSTIC DASHBOARD
+  STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
+==========================================================================
+SUPPLY:        BAT0 (sysfs)
+POWER STATE:   Discharging  (on AC)
+VOLTAGE:       12.60V   min 12.60V   max 12.60V
+NOMINAL:       12.60V (sysfs:voltage_max_design)   critical floor 10.80V
+CHARGE:        84%   min 84%   max 84%
+CURRENT:       0.920A   draw 11.592W
+HEALTH:        93.56% of design   cycles 412
+SAG:           total 0.00%   idle 0.00%   under load 0.00%
+SAMPLES:       idle 4   under load 0
+--------------------------------------------------------------------------
+  POWER EVENTS (0):  under-voltage 0   connection 0   acpi 0   throttling 0   thermal 0
+  none yet (watching the journal for ACPI, power and thermal events)
+==========================================================================
+  [ ok ] HEALTHY: voltage held within 0.00% across 4 samples
+==========================================================================
+```
+
+A Raspberry Pi whose rail sits under the 4.63V floor, headless (`--quiet`). Note the exit code:
+
+```bash
+./wattpulse.sh --quiet -t 2 -i 1; echo "exit=$?"
+```
+
+```
+2026-10-04T15:57:00Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=0.00% state=unknown verdict=BROWNOUT events=0
+2026-10-04T15:57:01Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=0.00% state=unknown verdict=BROWNOUT events=0
+
+==========================================================================
+                        SESSION SUMMARY & ANALYSIS
+==========================================================================
+  SESSION:         timed run, 2s
+  SAMPLES:         2 (idle 2, under load 0)
+
+  VOLTAGE:         min 4.60V      max 4.60V
+  REFERENCE:       nominal 5.00V    critical floor 4.63V    (sysfs:voltage_max)
+  CURRENT:         1.180A     draw 5.428W
+  SAG:             total 0.00%   idle 0.00%   under load 0.00%
+
+  --- ANALYSIS ---
+  [!] DIAGNOSIS: BROWNOUT / CAPACITY ISSUE
+      voltage fell below the critical floor of 4.63V
+      The rail went below its own limit, which the firmware or the Pi
+      under-voltage detector also considers a fault. Fix the supply or
+      the cable before suspecting the board.
+
+--------------------------------------------------------------------------
+  POWER EVENTS: 0 total
+==========================================================================
+exit=1
+```
+
+### Recipes
+
+Check a supply with a 60 second load test and keep the evidence. Exit code 1 or 2 means a fault:
+
+```bash
+./wattpulse.sh -s -t 60 -l -o report.json && echo "supply is fine"
+jq '{verdict, sag_idle_pct, sag_loaded_pct, floor_breach}' report.json
+```
+
+A nightly cron check that pushes to ntfy at session start, on any fault or breach, and at session end
+(the end message carries the verdict, so it doubles as a heartbeat):
+
+```
+0 3 * * *  /opt/WattPulse/wattpulse.sh --quiet -t 120 -s --plugins ntfy -c /etc/wattpulse.conf >/dev/null
+```
+
+Use it as a Nagios or Icinga style check, since the exit code is the verdict:
+
+```bash
+./wattpulse.sh --once >/dev/null; case $? in 0) echo OK;; 1) echo CRITICAL;; 2) echo WARNING;; *) echo UNKNOWN;; esac
+```
+
+Watch which sinks are ready before you rely on them:
+
+```bash
+./wattpulse.sh --list-plugins
+./wattpulse.sh --doctor
 ```
 
 ### Options
@@ -178,7 +295,7 @@ Every sink, `--jsonl` line and `--report` file share one flat payload:
 schema, event, ts, epoch, host, version, verdict, verdict_exit, verdict_reason, verdict_cause,
 duration_s,
 supply, source, state, on_ac, voltage_v, voltage_min_v, voltage_max_v, voltage_nominal_v,
-voltage_floor_v, floor_breach, charge_pct, charge_min_pct, charge_max_pct, current_a, power_w,
+voltage_floor_v, floor_breach, floor_breach_since, last_event, charge_pct, charge_min_pct, charge_max_pct, current_a, power_w,
 health_pct, cycles, sag_pct, sag_loaded_pct, sag_idle_pct, samples, samples_idle, samples_load,
 stressed, events_total, ev_undervoltage, ev_connection, ev_acpi, ev_throttling, ev_thermal,
 ev_power, ev_battery, ev_other
