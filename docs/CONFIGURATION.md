@@ -50,6 +50,8 @@ machine can read the command line of every other one. Give the file mode 0600.
 | `WATTPULSE_HEALTH_WARN_PCT` | `80` | Capacity below this percentage of design is a fault |
 | `WATTPULSE_FLOOR_HYSTERESIS` | `2` | Consecutive samples needed to change the floor state. The first sample of a session always counts, so `--once` still calls a machine below its limit a fault |
 | `WATTPULSE_ALERT_COOLDOWN` | `900` | Seconds before the same alert may fire again |
+| `WATTPULSE_RIPPLE_WARN_PCT` | `3.0` | Rail noise, as a percentage of the mean voltage, treated as a fault |
+| `WATTPULSE_RIPPLE_MIN_SAMPLES` | `4` | Readings needed before the noise rule can fire, so a single sample cannot judge it |
 | `WATTPULSE_HISTORY` | `~/.local/state/wattpulse/history.csv` | Where the health history is kept, written only with `--history` |
 
 `WATTPULSE_SAG_INFO_PCT` is reported to dashboards and included in the dashboard, but it does not
@@ -158,36 +160,65 @@ possible moment, so this is worth running once per sink when you set it up.
 
 ## Prometheus
 
-Point `--metrics` at the node_exporter textfile collector directory and
-WattPulse becomes a scrape target with no listener of its own:
+Point `--metrics` at the node_exporter textfile collector directory and WattPulse
+becomes a scrape target with no listener of its own:
 
 ```bash
-./wattpulse --quiet -t 0 -i 15 \
+wattpulse --quiet -t 0 -i 15 \
   --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom \
   --no-history --no-journal
 ```
 
-```yaml
-# node_exporter.service
-ExecStart=/usr/bin/node_exporter \
-  --collector.textfile.directory=/var/lib/node_exporter/textfile_collector
-```
+Ready made pieces, all in `packaging/node_exporter/`:
+
+| File | Use |
+| :--- | :--- |
+| `node_exporter-wattpulse.service` | The exporter, reading the textfile directory |
+| `prometheus-wattpulse.yml` | The `scrape_configs` block |
+| `wattpulse-alerts.yml` | Alert rules, including the staleness one |
+
+`packaging/grafana/wattpulse.json` is a dashboard for it, with a table of supplies
+sorted worst first by load sag.
+
+### What WattPulse writes, and why it is shaped this way
+
+Every metric carries `# HELP` and `# TYPE`, the file is mode 0644, and the write is
+atomic. Those three details are not decoration:
+
+- **Without a `# TYPE` line Prometheus treats a metric as untyped**, and `rate()`
+  and `increase()` do nothing useful with an untyped series. `wattpulse_events_total`
+  is the one worth computing a rate over, and it is declared as a counter with the
+  `_total` suffix the naming convention requires.
+- **Mode 0644, not the 0600 that `mktemp` gives you.** node_exporter runs as its own
+  user and skips a file it cannot read, without logging anything useful. The metrics
+  simply disappear.
+- **Written to a temporary name and renamed**, so a scrape never catches half a
+  document. node_exporter rejects an entire file it cannot parse, so a partial write
+  is the same failure as no file at all.
+- **A metric with no help or type aborts the write.** A stale file is recoverable; a
+  file that silently lost half its metrics is not.
+
+### Staleness, which node_exporter does not do for you
+
+Current node_exporter has no age limit on textfiles. The old `--collector.textfile.max-age`
+flag is gone, and what replaced it is bookkeeping rather than expiry: the exporter
+publishes `node_textfile_mtime_seconds{file=...}` for every file it reads and
+`node_textfile_scrape_error` when one fails.
+
+So if WattPulse stops, the file keeps its last contents and keeps being served. A
+machine that stopped being monitored looks exactly like a machine that is healthy,
+which is the one failure mode worth engineering against. The rule in
+`wattpulse-alerts.yml` that matters:
 
 ```yaml
-# prometheus.yml
-scrape_configs:
-  - job_name: wattpulse
-    static_configs:
-      - targets: ['localhost:9100']
+- alert: WattPulseNotReporting
+  expr: (node_textfile_scrape_error{file=~".*wattpulse.*"} == 1)
+     or (time() - node_textfile_mtime_seconds{file=~".*wattpulse.*"} > 300)
+  for: 5m
 ```
 
-The file is written to a temporary name and renamed, so a scrape never catches a
-half written document. node_exporter uses the file's modification time for
-staleness, which is the point: a dead WattPulse makes the metrics go stale on their
-own rather than freezing at the last healthy value.
-
-`packaging/grafana/wattpulse.json` is a dashboard for it, with a table of
-supplies sorted worst first by load sag.
+The same job also publishes `wattpulse_write_age_seconds`, which is always 0 because
+it is written at that moment. It is not the staleness signal: the file's mtime is.
 
 ## Validating a configuration
 

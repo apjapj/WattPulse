@@ -1,0 +1,46 @@
+# node_exporter, wired for WattPulse.
+#
+# The textfile collector needs the directory flag and nothing else. There is no
+# max-age option in current node_exporter: it was removed years ago. Staleness is
+# handled by node_textfile_mtime_seconds, which this exporter publishes for every
+# file it reads, and by the alert rules in wattpulse-alerts.yml.
+#
+# WattPulse's own service is wattpulse-metrics.service, which writes the file this
+# one reads. The two are independent: node_exporter is useful without WattPulse
+# running, and WattPulse is useful without node_exporter.
+
+[Unit]
+Description=node_exporter for WattPulse
+Documentation=https://prometheus.io/docs/guides/node-exporter/
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=node_exporter
+Group=node_exporter
+ExecStart=/usr/bin/node_exporter \
+  --collector.textfile.directory=/var/lib/node_exporter/textfile_collector \
+  --collector.textfile \
+  --web.listen-address=127.0.0.1:9100
+Restart=on-failure
+RestartSec=5
+
+# Read only: this exporter serves files, it never needs to write.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+MemoryDenyWriteExecute=true
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

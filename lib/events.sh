@@ -183,6 +183,11 @@ build_payload() {
     kv cycles "$(jint "${PS_CYCLES:-}")"
 
     kv sag_pct "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
+    kv ripple_mv "$(ripple_stddev_mv)"
+    kv ripple_pct "$( [[ $RIPPLE_CV_BP -gt 0 ]] && bp_str "$RIPPLE_CV_BP" || printf 'null' )"
+    kv load_avg "$( [[ $LOAD_AVG_TENTHS -gt 0 ]] && bp_str "$LOAD_AVG_TENTHS" || printf 'null' )"
+    kv load_under_test "$( [[ $LOAD_SAMPLES -gt 0 ]] && bp_str "$(load_loaded_avg)" || printf 'null' )"
+    kvb load_sustained "$LOAD_SUSTAINED"
     kv sag_loaded_pct "$(sag_loaded_pct)"
     kv sag_idle_pct "$(sag_idle_pct)"
     kv samples "$SAMPLE_COUNT"
@@ -375,35 +380,51 @@ emit_recovered() {
 }
 
 # ---------------------------------------------------------------------------
-# exposition_text: Prometheus exposition built from the globals, for
-# --metrics. Deliberately not built from the JSON payload: the tool already holds
-# every value, so this costs no fork and works on a run that produces no JSON at
-# all. The metric list mirrors wp_exposition in lib/common.sh, which the
-# pushgateway sink uses when it does have a payload file; tests assert the two
-# lists agree so they cannot drift.
+# exposition_text: Prometheus exposition for --metrics.
+#
+# The values come from the globals and the definitions come from
+# wp_render_exposition in lib/common.sh, which is the same renderer the
+# pushgateway sink uses. One list of metrics, two value sources.
 # ---------------------------------------------------------------------------
 exposition_text() {
-    local event=${1:-sample} host out
-    host=$(hostname_s)
-    out="wattpulse_info{host=\"$host\",verdict=\"$VERDICT\"} 1"
+    local event=${1:-sample} host verdict
+    host=$(wp_escape_label "$(hostname_s)")
+    verdict=$(wp_escape_label "$VERDICT")
+    local -A WPV=()
+    WPV[_host]=$host
+    WPV[_verdict]=$verdict
+    local put
+    put() { # put <metric> <value> : skips an empty value, never a fake zero
+        [[ -n ${2:-} ]] && WPV[$1]=$2
+    }
+
+    WPV[wattpulse_info]='1'
+    WPV[wattpulse_up]=1
+    WPV[wattpulse_verdict]=1
+    WPV[wattpulse_write_age_seconds]=0
+
     if (( SAMPLE_COUNT > 0 )); then
-        out+=$'\n'"wattpulse_voltage_v{host=\"$host\"} $(jdec "$LAST_VOLT_UV" 1000000 3)"
-        out+=$'\n'"wattpulse_voltage_min_v{host=\"$host\"} $(jdec "$MIN_V_UV" 1000000 3)"
-        out+=$'\n'"wattpulse_voltage_max_v{host=\"$host\"} $(jdec "$MAX_V_UV" 1000000 3)"
-        out+=$'\n'"wattpulse_voltage_nominal_v{host=\"$host\"} $(jdec "${NOMINAL_V_UV:-0}" 1000000 3)"
-        out+=$'\n'"wattpulse_voltage_floor_v{host=\"$host\"} $(jdec "$(floor_volt)" 1000000 3)"
-        out+=$'\n'"wattpulse_sag_pct{host=\"$host\"} $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
-        out+=$'\n'"wattpulse_sag_loaded_pct{host=\"$host\"} $(sag_loaded_pct)"
-        out+=$'\n'"wattpulse_sag_idle_pct{host=\"$host\"} $(sag_idle_pct)"
-        $HAVE_PCT && out+=$'\n'"wattpulse_charge_pct{host=\"$host\"} $LAST_PERC"
-        [[ -n $PS_POWER_MW ]] && out+=$'\n'"wattpulse_power_w{host=\"$host\"} $(jdec "$PS_POWER_MW" 1000 3)"
-        [[ -n ${PS_HEALTH_PCT:-} ]] && out+=$'\n'"wattpulse_health_pct{host=\"$host\"} $(bp_str "$PS_HEALTH_PCT")"
-        $FLOOR_BREACH && out+=$'\n'"wattpulse_floor_breach{host=\"$host\"} 1"
-        out+=$'\n'"wattpulse_events_total{host=\"$host\"} $EVENT_TOTAL"
-        out+=$'\n'"wattpulse_samples{host=\"$host\"} $SAMPLE_COUNT"
+        put wattpulse_voltage_v "$(jdec "$LAST_VOLT_UV" 1000000 3)"
+        put wattpulse_voltage_min_v "$(jdec "$MIN_V_UV" 1000000 3)"
+        put wattpulse_voltage_max_v "$(jdec "$MAX_V_UV" 1000000 3)"
+        put wattpulse_voltage_nominal_v "$(jdec "${NOMINAL_V_UV:-0}" 1000000 3)"
+        put wattpulse_voltage_floor_v "$(jdec "$(floor_volt)" 1000000 3)"
+        $FLOOR_BREACH && put wattpulse_floor_margin_v 0
+        put wattpulse_sag_pct "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
+        put wattpulse_sag_loaded_pct "$(sag_loaded_pct)"
+        put wattpulse_sag_idle_pct "$(sag_idle_pct)"
+        $HAVE_PCT && put wattpulse_charge_pct "$LAST_PERC"
+        [[ -n ${PS_POWER_MW:-} ]] && put wattpulse_power_w "$(jdec "$PS_POWER_MW" 1000 3)"
+        [[ -n ${ADAPTER_RATED_W:-} ]] && put wattpulse_adapter_w "$ADAPTER_RATED_W"
+        [[ -n ${PS_HEALTH_PCT:-} ]] && put wattpulse_health_pct "$(bp_str "$PS_HEALTH_PCT")"
+        [[ -n ${PS_CYCLES:-} ]] && put wattpulse_cycles "$PS_CYCLES"
+        (( RIPPLE_COUNT >= 2 )) && put wattpulse_ripple_mv "$(ripple_stddev_mv)"
+        put wattpulse_events_total "$EVENT_TOTAL"
+        put wattpulse_samples_loaded "$SAMPLE_COUNT_LOAD"
+        put wattpulse_load_avg "$(bp_str "$LOAD_AVG_TENTHS")"
     fi
-    out+=$'\n'"wattpulse_event_info{host=\"$host\",event=\"$event\"} 1"
-    printf '%s' "$out"
+
+    wp_render_exposition WPV "wattpulse" "$event"
 }
 
 # Prometheus exposition text, for the node_exporter textfile collector.
@@ -422,6 +443,10 @@ write_metrics() {
     # written document and node_exporter never reports a parse error.
     text=$(exposition_text "$event")
     if printf '%s\n' "$text" > "$tmp"; then
+        # mktemp creates 0600, and node_exporter runs as its own user: a file it
+        # cannot read is skipped in silence, so the metrics simply vanish with no
+        # error anywhere. 0644 is what the textfile directory expects.
+        chmod 0644 "$tmp" 2>/dev/null || true
         mv -f "$tmp" "$file"
     else
         rm -f "$tmp"

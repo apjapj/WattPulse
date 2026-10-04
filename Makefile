@@ -21,7 +21,8 @@ SHELL_SOURCES := wattpulse.sh lib/common.sh lib/cli.sh lib/events.sh lib/history
                  lib/measure.sh lib/render.sh tests/run-tests.sh
 SHELL_READERS := $(wildcard lib/readers/*.sh)
 SHELL_SINKS := $(wildcard plugins/*.sh)
-SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh)
+SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh) \
+               $(wildcard tests/prometheus/*.sh)
 
 .PHONY: help test lint check selftest doctor install uninstall install-units \
         install-config metrics
@@ -41,6 +42,7 @@ test:
 	./tests/run-tests.sh
 	./tests/readers/run-reader-tests.sh
 	./tests/features/run-feature-tests.sh
+	./tests/prometheus/run-prom-tests.sh
 
 lint:
 	@command -v $(SHELLCHECK) >/dev/null 2>&1 \
@@ -76,6 +78,9 @@ install:
 	install -m 0644 docs/*.md $(DOCDIR)/
 	install -m 0644 packaging/grafana/*.json $(DOCDIR)/
 	install -m 0644 packaging/wattpulse.1 $(MANDIR)/wattpulse.1
+	install -d $(DOCDIR)/node_exporter
+	install -m 0644 packaging/node_exporter/*.yml $(DOCDIR)/node_exporter/
+	install -m 0644 packaging/node_exporter/*.service $(UNITDIR)/
 	@if [ -z "$(DESTDIR)" ]; then \
 		echo "installed. The tool is at $(BINDIR)/wattpulse"; \
 		echo "The units were not installed. For those: make install-units"; \
@@ -100,7 +105,8 @@ install-config:
 	@echo "  $(LIBDIR)/plugins/*.sh"
 	@echo "  $(DOCDIR)/README.md, CHANGELOG.md, *.md, grafana/*.json"
 	@echo "  $(MANDIR)/wattpulse.1"
-	@echo "  $(UNITDIR)/wattpulse*.service, wattpulse-check.timer"
+	@echo "  $(UNITDIR)/wattpulse*.service, wattpulse-check.timer, node_exporter-wattpulse.service"
+	@echo "  $(DOCDIR)/node_exporter/*.yml  (prometheus scrape config and alert rules)"
 	@echo
 	@echo "it would not touch:"
 	@echo "  $(SYSCONFDIR)/wattpulse.conf  (create it yourself; it holds credentials)"

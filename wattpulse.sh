@@ -1,13 +1,13 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.1.0
+# VERSION: 4.2.0
 # DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
 #              fault verdict engine, and plugin sinks for external dashboards.
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.1.0"
+readonly WATTPULSE_VERSION="4.2.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Snapshot of the environment exactly as the caller provided it, taken before a
@@ -45,6 +45,10 @@ WATTPULSE_TAIL_LINES="${WATTPULSE_TAIL_LINES:-8}"
 WATTPULSE_FLOOR_HYSTERESIS="${WATTPULSE_FLOOR_HYSTERESIS:-2}"
 WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$HOME/.local/state/wattpulse/history.csv}"
 WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
+# Rail noise, as a percentage of the mean voltage. A supply whose capacitors are
+# drying out shows this long before it browns out.
+WATTPULSE_RIPPLE_WARN_PCT="${WATTPULSE_RIPPLE_WARN_PCT:-3.0}"
+WATTPULSE_RIPPLE_MIN_SAMPLES="${WATTPULSE_RIPPLE_MIN_SAMPLES:-4}"
 
 # Exit codes, documented in README.md.
 readonly EXIT_OK=0
@@ -229,6 +233,10 @@ have() { command -v "$1" &>/dev/null; }
 # Modules. The tool is split by concern; all of them share the globals above.
 # ---------------------------------------------------------------------------
 WATTPULSE_READER_DIR="${WATTPULSE_READER_DIR:-$LIB_ROOT/lib/readers}"
+# The sink library is shared on purpose: the Prometheus renderer and the label
+# escaper live there, so the tool and the pushgateway sink cannot drift apart.
+# shellcheck source=lib/common.sh
+. "$LIB_ROOT/lib/common.sh"
 # shellcheck source=lib/measure.sh
 . "$LIB_ROOT/lib/measure.sh"
 # shellcheck source=lib/events.sh

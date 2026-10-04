@@ -1,4 +1,4 @@
-.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.1.0" "User Commands"
+.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.2.0" "User Commands"
 .SH NAME
 wattpulse \- power diagnostics for Linux laptops, single board computers and desktops
 .SH SYNOPSIS
@@ -77,6 +77,11 @@ Stream one JSON object per sample. \fB\-\fR means stdout.
 .B \-\-metrics \fIFILE\fR"
 Write Prometheus exposition text for the node_exporter textfile collector, on
 every sample, written atomically so a scrape never sees a half written document.
+Every metric carries HELP and TYPE, so rate() and increase() work on the event
+counter. Note that current node_exporter does not expire a textfile by age: if
+WattPulse stops, the file keeps serving its last values, so alert on
+node_textfile_mtime_seconds. Ready made units, scrape config and alert rules are
+in packaging/node_exporter.
 .TP
 .B \-\-quiet
 Log lines only, no dashboard. For systemd and cron.
@@ -156,6 +161,11 @@ difference, which is the usual sign of a charger with too little headroom.
 Full charge measured against design capacity is below the threshold. A new
 adapter will not help.
 .TP
+.B ripple
+The rail is noisy while its average voltage still looks correct, which is what a
+supply with drying capacitors does before it browns out. A fault in the sense of
+"buy the replacement", not "stop using it".
+.TP
 .B floor
 The rail went below the critical limit the hardware or firmware itself considers
 critical.
@@ -214,6 +224,14 @@ limit healthy.
 .TP
 .B WATTPULSE_ALERT_COOLDOWN
 Seconds before the same alert may fire again. Default 900.
+.TP
+.B WATTPULSE_RIPPLE_WARN_PCT
+Rail noise, as a percentage of the mean voltage, treated as a fault. Default 3.0.
+This is the standard deviation of what the kernel reports, not a multimeter
+reading: it catches a flapping rail and will not catch a quiet one.
+.TP
+.B WATTPULSE_RIPPLE_MIN_SAMPLES
+Readings needed before the noise rule can fire. Default 4.
 .TP
 .B WATTPULSE_INTERVAL
 Seconds between readings. Default 2.

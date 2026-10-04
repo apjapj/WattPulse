@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.1.0**
+Current version: **v4.2.0**
 
 ## Historical origins
 
@@ -43,8 +43,17 @@ read and gives it somewhere to report:
 - **Charger adequacy**, the everyday laptop finding: on mains, under load, and
   still discharging means the adapter cannot supply what the machine asks for.
 - **Prometheus without a server.** `--metrics` writes exposition text for the
-  node_exporter textfile collector. The Pushgateway is awkward for live gauges;
-  this is the idiomatic alternative and needs no port.
+  node_exporter textfile collector, with real `# HELP` and `# TYPE` lines so
+  `rate()` works on the event counter. The Pushgateway is awkward for live gauges;
+  this is the idiomatic alternative and needs no port. Unit, alert rules and a
+  scrape config are in `packaging/node_exporter/`.
+- **Rail noise, not just the average.** Ripple is the standard deviation of the
+  readings, which is what a supply with drying capacitors shows while its average
+  voltage still looks correct. A new verdict cause, `ripple`.
+- **A sag number that says what load it was measured at.** A stress test that gets
+  thermally throttled part way through applies less load at the end, so a rail that
+  sagged early and recovered flatters itself. The load average is recorded with every
+  reading, and the summary says when a load was not sustained.
 - **Home Assistant discovery over MQTT**, no YAML, with availability through a
   last will, so a dead laptop shows as unavailable rather than frozen at its last
   healthy value.
@@ -295,8 +304,18 @@ Watch which sinks are ready before you rely on them:
 | 3 | Usage error, invalid configuration, or no data captured |
 
 The verdict carries a cause, which is what `--explain` and the `verdict_cause`
-field report: `sag`, `adapter_undersized`, `capacity`, `floor`,
-`undervoltage_flag`, `mains_unstable` or `connection`.
+field report:
+
+| Cause | Meaning |
+| :--- | :--- |
+| `sag` | The rail holds at rest and collapses under load |
+| `adapter_undersized` | On mains, under load, and still discharging |
+| `capacity` | Cells worn against design capacity |
+| `floor` | Below the rail's own critical limit |
+| `ripple` | The rail is noisy while its average looks correct |
+| `undervoltage_flag` | The firmware reports under-voltage, no rail to compare |
+| `mains_unstable` | A UPS is on battery, so the input is not holding |
+| `connection` | Power state changed with the voltage steady |
 
 The exit code reflects the verdict even when the session ends with Ctrl-C, so a scheduled check does not
 need to parse the summary.

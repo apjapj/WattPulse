@@ -142,6 +142,114 @@ read_power() {
 HAVE_PCT=false
 
 # ---------------------------------------------------------------------------
+# Ripple and load validity.
+#
+# Two things that make a sag number mean something, and both were missing.
+#
+# Ripple is the standard deviation of the readings rather than their spread. A
+# supply whose capacitors are drying out shows elevated noise while its average
+# voltage still looks right, which is exactly the failure that stays invisible
+# until it browns out. This is the noise in what the kernel reports, not a
+# multimeter reading: it catches a flapping rail, and it will not catch a quiet
+# one. Millivolts are the unit, so the sums of squares stay well inside 64 bits.
+#
+# Load validity answers a question the sag number cannot answer by itself. A
+# stress test that gets thermally throttled part way through is applying less
+# load at the end, so a rail that sagged early and recovered looks healthy by the
+# finish. Recording the load each reading was taken at means the figure can be
+# qualified: "8% at a load of 1.2" is a different claim from "8% at a load of 8".
+# ---------------------------------------------------------------------------
+RIPPLE_COUNT=0
+RIPPLE_SUM=0
+RIPPLE_SQ=0
+RIPPLE_STDDEV_MV=0
+RIPPLE_CV_BP=0
+RIPPLE_WORST_MV=0
+LOAD_AVG_TENTHS=0
+LOAD_LOADED_TENTHS=0
+LOAD_PEAK_TENTHS=0
+LOAD_SAMPLES=0
+LOAD_SUSTAINED=true
+
+# integer_sqrt <non-negative integer> : Newton's method, because bash has no
+# floating point and bc is no longer a dependency.
+integer_sqrt() {
+    local n=$1
+    (( n <= 0 )) && { printf '0'; return; }
+    local x=$n y
+    # x*x must stay inside 64 bits, so the seed is capped at the square root of
+    # the largest integer. Anything above that is not a voltage.
+    (( x > 3000000000 )) && x=3000000000
+    while :; do
+        y=$(( (x + n / x) / 2 ))
+        (( y >= x )) && break
+        x=$y
+    done
+    printf '%d' "$x"
+}
+
+load_avg_tenths() { # one minute load average, in tenths, 0 when unavailable
+    local raw=""
+    [[ -r /proc/loadavg ]] && read -r raw _ </proc/loadavg
+    [[ $raw =~ ^[0-9]+(\.[0-9]+)?$ ]] || return 0
+    local whole=${raw%%.*} frac=${raw#*.}
+    [[ $frac == "$raw" ]] && frac=0
+    while (( ${#frac} < 3 )); do frac+="0"; done
+    printf '%d' $(( 10#$whole * 10 + 10#${frac:0:1} ))
+}
+
+ripple_update() { # ripple_update <microvolts>
+    local uv=$1 mv
+    (( uv > 0 )) || return 0
+    mv=$(( uv / 1000 ))
+    RIPPLE_COUNT=$(( RIPPLE_COUNT + 1 ))
+    RIPPLE_SUM=$(( RIPPLE_SUM + mv ))
+    RIPPLE_SQ=$(( RIPPLE_SQ + mv * mv ))
+    (( RIPPLE_COUNT < 2 )) && return 0
+    local n=$RIPPLE_COUNT mean var sd
+    mean=$(( RIPPLE_SUM / n ))
+    var=$(( RIPPLE_SQ / n - mean * mean ))
+    (( var < 0 )) && var=0
+    sd=$(integer_sqrt "$var")
+    RIPPLE_STDDEV_MV=$sd
+    (( sd > RIPPLE_WORST_MV )) && RIPPLE_WORST_MV=$sd
+    # As a fraction of the mean, which is scale free: 100 mV of wobble on 12.6 V
+    # and on 5 V are very different problems, but the same number on a 12 V rail
+    # and a 19 V rail is the same problem.
+    (( mean > 0 )) && RIPPLE_CV_BP=$(( sd * 10000 / mean ))
+    return 0
+}
+
+# Already whole millivolts: the integer square root cannot do better, and
+# pretending to a tenth of a millivolt would be invented precision.
+ripple_stddev_mv() {
+    printf '%d' "$RIPPLE_STDDEV_MV"
+}
+
+record_load() {
+    local tenths loaded=false
+    tenths=$(load_avg_tenths)
+    LOAD_AVG_TENTHS=$tenths
+    (( tenths > LOAD_PEAK_TENTHS )) && LOAD_PEAK_TENTHS=$tenths
+    [[ -n $STRESS_PID ]] && loaded=true
+    $loaded || return 0
+    LOAD_SAMPLES=$(( LOAD_SAMPLES + 1 ))
+    LOAD_LOADED_TENTHS=$(( LOAD_LOADED_TENTHS + tenths ))
+    # A load test on a hot machine drops back. If the average load under the test
+    # fell below half of the peak, the tail of the run was not really under load
+    # and the sag figure is optimistic.
+    if (( LOAD_PEAK_TENTHS > 0 && LOAD_LOADED_TENTHS / LOAD_SAMPLES * 2 < LOAD_PEAK_TENTHS )); then
+        LOAD_SUSTAINED=false
+    fi
+    return 0
+}
+
+load_loaded_avg() { # tenths
+    (( LOAD_SAMPLES > 0 )) || { printf '0'; return; }
+    printf '%d' "$(( LOAD_LOADED_TENTHS / LOAD_SAMPLES ))"
+}
+
+# ---------------------------------------------------------------------------
 # Sample accounting. Idle and load samples are kept apart on purpose: a supply
 # that only sags while the CPU is busy is a different fault from one that sags
 # at rest, and a single min/max pair cannot tell them apart.
@@ -174,6 +282,8 @@ record_sample() {
         if (( PS_PERC > MAX_PERC )); then MAX_PERC=$PS_PERC; fi
     fi
     [[ $PS_CURRENT_UA =~ ^[0-9]+$ ]] && LAST_CURRENT_UA=$PS_CURRENT_UA
+    ripple_update "$PS_VOLT_UV"
+    record_load
     # The verdict is derived state, refreshed here so that anything reading it
     # afterwards (the history row, the sinks, the dashboard) sees this sample's
     # answer rather than the previous one's.
@@ -365,6 +475,11 @@ compute_verdict() {
         VERDICT_CAUSE="adapter_undersized"
         VERDICT_EXIT=$EXIT_FAULT
         VERDICT_REASON="on mains and under load, yet still discharging: the adapter is undersized"
+    elif (( RIPPLE_CV_BP > $(pct_bp "$WATTPULSE_RIPPLE_WARN_PCT") && SAMPLE_COUNT >= WATTPULSE_RIPPLE_MIN_SAMPLES )); then
+        VERDICT="BROWNOUT"
+        VERDICT_CAUSE="ripple"
+        VERDICT_EXIT=$EXIT_FAULT
+        VERDICT_REASON="rail noise is $(bp_str "$RIPPLE_CV_BP") basis points of the mean voltage"
     elif bp_ge "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"; then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="sag"

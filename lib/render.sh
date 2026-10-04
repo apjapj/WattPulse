@@ -55,6 +55,13 @@ sample_line() {
 }
 render_dashboard() {
     local now elapsed remaining stress_note line limit i hcolor
+    # Qualified rather than always shown: a sag number measured at a load that
+    # dropped mid test is flattering, and saying so once is enough.
+    local LOAD_NOTE=""
+    if (( SAMPLE_COUNT_LOAD > 0 )); then
+        LOAD_NOTE="   test $(bp_str "$(load_loaded_avg)") peak $(bp_str "$LOAD_PEAK_TENTHS")"
+        $LOAD_SUSTAINED || LOAD_NOTE="$LOAD_NOTE NOT SUSTAINED"
+    fi
     now=$(date +%s)
     elapsed=$(( now - START_TIME ))
     compute_verdict
@@ -111,6 +118,7 @@ render_dashboard() {
             row "$(kv_line "HEALTH:" "${hcolor}$(bp_str "$PS_HEALTH_PCT")% of design${C_RESET}${PS_CYCLES:+   cycles $PS_CYCLES}")"
         fi
         row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle $(sag_idle_pct)%   under load $(sag_loaded_pct)%")"
+        row "$(kv_line "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")   ripple $(ripple_stddev_mv)mV$LOAD_NOTE")"
         if [[ -n $ADAPTER_RATED_W ]]; then
             local draw="unknown"
             [[ -n ${PS_POWER_MW:-} ]] && draw=$(jdec "$PS_POWER_MW" 1000 1)
@@ -297,6 +305,14 @@ print_summary() {
         printf '  %-16s %s%% of design%s\n' "CAPACITY:" "$(bp_str "$PS_HEALTH_PCT")" "${PS_CYCLES:+ (${PS_CYCLES} cycles)}"
     fi
     printf '  %-16s total %s%%   idle %s%%   under load %s%%\n' "SAG:" "$sag_total" "$sag_idle" "$sag_loaded"
+    # A sag figure means nothing without the load it was taken at, and a load
+    # test that got throttled part way through produces a flattering number.
+    printf '  %-16s %s   ripple %smV' "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")" "$(ripple_stddev_mv)"
+    if (( SAMPLE_COUNT_LOAD > 0 )); then
+        printf '   under test %s (peak %s)' "$(bp_str "$(load_loaded_avg)")" "$(bp_str "$LOAD_PEAK_TENTHS")"
+    fi
+    printf '\n'
+    $LOAD_SUSTAINED || printf '  %-16s load was not sustained, so the sag figure is optimistic\n' ""
 
     printf '\n  %s\n' "$(dim "--- ANALYSIS ---")"
     case "$VERDICT" in

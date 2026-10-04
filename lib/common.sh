@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
-# Shared helpers for WattPulse sinks. Source this file, do not execute it.
+# Shared helpers for WattPulse: the tool sources this file as well as the sinks,
+# which is what keeps the Prometheus metric definitions in one place.
+#
+# shellcheck disable=SC2034
+# The values map below is read through a nameref by wp_render_exposition, and a
+# nameref is exactly the kind of indirection shellcheck cannot follow. Every other
+# SC2034 in this file is a variable one function sets for another to read.
 #
 # Sink contract (see docs/PLUGINS.md for the full description):
 #   sink <event> <payload-path>   the payload JSON is also on stdin
@@ -135,31 +141,176 @@ wp_is_alert() {
 }
 
 # ---------------------------------------------------------------------------
-# Prometheus exposition text for one payload, shared by the pushgateway sink and
-# by --metrics. Labels carry the identity, so a dashboard can break a graph down
-# by host without a recording rule.
+# Prometheus exposition.
+#
+# One definition table, two value sources: the tool fills it from its globals and
+# the pushgateway sink fills it from a payload file. That is deliberate. An
+# earlier version kept the metric list in both places and a test compared them,
+# which is a test that fails after someone adds a metric and forgets the other
+# list. Here there is only one list.
+#
+# Types matter more than they look. Without a TYPE line Prometheus treats a metric
+# as untyped, and rate() and increase() silently do nothing useful on it. The
+# counters below are the ones worth computing a rate over: power events arriving
+# over time, and samples taken.
+#
+# Format rules this follows, from the Prometheus text format specification:
+#   - a TYPE line must appear before the first sample of that name
+#   - a counter is named with a _total suffix
+#   - every sample line is a unique name plus label set
+#   - no client side timestamps, which the textfile collector rejects outright
+#   - the last line ends with a newline
 # ---------------------------------------------------------------------------
-wp_exposition() { # wp_exposition <payload> <event> [job] [instance]
-    local payload=$1 event=$2 job=${3:-wattpulse} instance
-    instance=$(wp_field "$payload" host)
-    local samples key value verdict
-    samples=$(wp_field "$payload" samples)
-    verdict=$(wp_field "$payload" verdict)
+# wp_metric_help <name> : one line, no newlines. An unknown metric is an error
+# rather than an empty help, because a metric with no help is a metric nobody
+# will understand six months from now.
+wp_metric_help() {
+    case "$1" in
+        wattpulse_info)             printf 'WattPulse is running and has read this machine. The verdict is a label on it.' ;;
+        wattpulse_up)               printf '1 once at least one reading has been taken in this process.' ;;
+        wattpulse_verdict)          printf 'Always 1, with the verdict as a label. An info metric, for joining on.' ;;
+        wattpulse_voltage_v)        printf 'Supply voltage now.' ;;
+        wattpulse_voltage_min_v)    printf 'Lowest voltage seen since this process started.' ;;
+        wattpulse_voltage_max_v)    printf 'Highest voltage seen since this process started.' ;;
+        wattpulse_voltage_nominal_v) printf 'Nominal voltage of the rail, as the driver or the config states it.' ;;
+        wattpulse_voltage_floor_v)  printf 'Critical floor of the rail. Below it, the hardware calls it a fault.' ;;
+        wattpulse_floor_margin_v)   printf 'Distance to the critical floor. Zero means the rail is below it.' ;;
+        wattpulse_sag_pct)          printf 'Voltage drop relative to the highest reading in this process.' ;;
+        wattpulse_sag_loaded_pct)   printf 'Drop from the idle rail to the lowest reading taken under load.' ;;
+        wattpulse_sag_idle_pct)     printf 'Drop across readings taken without a load test.' ;;
+        wattpulse_ripple_mv)        printf 'Standard deviation of the voltage readings, in millivolts.' ;;
+        wattpulse_charge_pct)       printf 'Battery charge percentage.' ;;
+        wattpulse_power_w)          printf 'Power draw.' ;;
+        wattpulse_adapter_w)        printf 'Adapter rating, where the driver publishes a voltage and a current limit.' ;;
+        wattpulse_health_pct)       printf 'Full charge measured against design capacity.' ;;
+        wattpulse_cycles)           printf 'Charge cycles since new.' ;;
+        wattpulse_load_avg)         printf 'One minute load average when the reading was taken.' ;;
+        wattpulse_samples_loaded)   printf 'Readings taken while the load test was running.' ;;
+        wattpulse_events_total)     printf 'Kernel power and ACPI events captured since this process started.' ;;
+        wattpulse_write_age_seconds) printf 'Seconds since this file was written. Zero because it is written now.' ;;
+        *) return 1 ;;
+    esac
+}
 
-    local out="wattpulse_info{job=\"$job\",host=\"$instance\",verdict=\"$verdict\"} 1"
-    # session_start arrives before the first reading, so writing zeros here would
-    # draw a flat line at zero on every dashboard.
-    if [[ $samples =~ ^[0-9]+$ ]] && (( samples > 0 )); then
-        for key in voltage_v voltage_min_v voltage_max_v voltage_nominal_v voltage_floor_v \
-                   sag_pct sag_loaded_pct sag_idle_pct charge_pct current_a power_w \
-                   health_pct events_total samples; do
-            value=$(wp_field "$payload" "$key")
-            [[ $value =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || continue
-            out+=$'\n'"wattpulse_$key{job=\"$job\",host=\"$instance\"} $value"
-        done
-        value=$(wp_field "$payload" floor_breach)
-        [[ $value == true ]] && out+=$'\n'"wattpulse_floor_breach{job=\"$job\",host=\"$instance\"} 1"
-    fi
-    out+=$'\n'"wattpulse_event_info{job=\"$job\",host=\"$instance\",event=\"$event\"} 1"
+# wp_metric_type <name> : counter or gauge
+wp_metric_type() {
+    case "$1" in
+        wattpulse_events_total) printf 'counter' ;;
+        wattpulse_info|wattpulse_up|wattpulse_verdict) printf 'gauge' ;;
+        wattpulse_*_v|wattpulse_*_pct|wattpulse_*_mv|wattpulse_*_w|\
+        wattpulse_cycles|wattpulse_load_avg|wattpulse_samples_loaded|\
+        wattpulse_write_age_seconds) printf 'gauge' ;;
+        *) return 1 ;;
+    esac
+}
+
+# wp_render_exposition <values-assoc-array-name> [job]
+#
+# Values are the sample body without the name, for example:
+#   WPV[wattpulse_voltage_v]="12.600"
+# An empty value is skipped, which is how "this machine does not publish a value"
+# is expressed without emitting a misleading zero. Keys starting with an
+# underscore are labels rather than metrics, so _host sets the host label on every
+# line.
+#
+# A metric with no help or type aborts the render. A half written exposition file
+# is worse than a stale one: node_exporter rejects the whole file and the metrics
+# vanish with nothing to show for it on the dashboard.
+wp_render_exposition() {
+    # The nameref is deliberately not called WPV: a nameref resolves by name, so
+    # naming it the same as the caller's local makes it refer to itself.
+    local -n _wpv=$1
+    local job=${2:-wattpulse}
+    local key type help out=""
+    local host=${_wpv[_host]:-}
+    host=${host//\\/\\\\}
+    host=${host//\"/\\\"}
+    # The verdict is a label on the two state metrics rather than a metric of its
+    # own, which is how an info metric is meant to be used: one series per state,
+    # so a dashboard can group or filter on it without a recording rule.
+    local verdict=${_wpv[_verdict]:-}
+    verdict=${verdict//\\/\\\\}
+    verdict=${verdict//\"/\\\"}
+
+    for key in "${!_wpv[@]}"; do
+        [[ $key == _* ]] && continue
+        [[ -n ${_wpv[$key]} ]] || continue
+        help=$(wp_metric_help "$key") || {
+            printf 'wattpulse: no help text for metric %s, refusing to write a partial exposition file\n' "$key" >&2
+            return 1
+        }
+        type=$(wp_metric_type "$key") || {
+            printf 'wattpulse: no type for metric %s, refusing to write a partial exposition file\n' "$key" >&2
+            return 1
+        }
+        local labels="job=\"$job\",host=\"$host\""
+        case "$key" in
+            wattpulse_info|wattpulse_verdict)
+                [[ -n $verdict ]] && labels+=",verdict=\"$verdict\""
+                ;;
+        esac
+        out+="# HELP $key $help"$'\n'
+        out+="# TYPE $key $type"$'\n'
+        out+="$key{$labels} ${_wpv[$key]}"$'\n'
+    done
     printf '%s' "$out"
+}
+
+# Label values are escaped for the text format: a hostname containing a quote or
+# a backslash would otherwise produce a file node_exporter refuses to parse, and
+# it refuses the whole file rather than the one metric.
+wp_escape_label() {
+    local s=$1
+    s=${s//\\/\\\\}
+    s=${s//\"/\\\"}
+    s=${s//$'\n'/\\n}
+    printf '%s' "$s"
+}
+
+# wp_exposition <payload> <event> [job] : render from a payload file, for a sink.
+wp_exposition() {
+    local payload=$1 event=$2 job=${3:-wattpulse}
+    local host value verdict
+    declare -A WPV=()
+    host=$(wp_escape_label "$(wp_field "$payload" host)")
+    verdict=$(wp_json_escape "$(wp_field "$payload" verdict)")
+    WPV[_host]=$host
+    WPV[_verdict]=$verdict
+
+    put() { # put <metric> <payload key>
+        value=$(wp_field "$payload" "$2")
+        [[ $value =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || return 0
+        WPV[$1]=$value
+    }
+
+    if [[ $(wp_field "$payload" samples) =~ ^[0-9]+$ ]] && (( $(wp_field "$payload" samples) > 0 )); then
+        put wattpulse_voltage_v voltage_v
+        put wattpulse_voltage_min_v voltage_min_v
+        put wattpulse_voltage_max_v voltage_max_v
+        put wattpulse_voltage_nominal_v voltage_nominal_v
+        put wattpulse_voltage_floor_v voltage_floor_v
+        put wattpulse_sag_pct sag_pct
+        put wattpulse_sag_loaded_pct sag_loaded_pct
+        put wattpulse_sag_idle_pct sag_idle_pct
+        put wattpulse_charge_pct charge_pct
+        put wattpulse_power_w power_w
+        put wattpulse_health_pct health_pct
+        put wattpulse_cycles cycles
+        put wattpulse_events_total events_total
+        put wattpulse_samples_loaded samples_load
+        put wattpulse_adapter_w adapter_w
+        value=$(wp_field "$payload" ripple_mv)
+        [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] && WPV[wattpulse_ripple_mv]=$value
+        value=$(wp_field "$payload" floor_breach)
+        [[ $value == true ]] && WPV[wattpulse_floor_margin_v]=0
+    fi
+
+    # Info and liveness metrics are always present once a sample has been taken,
+    # because a dashboard needs a place to show "this machine says it is fine".
+    WPV[wattpulse_info]='1'
+    WPV[wattpulse_up]=1
+    WPV[wattpulse_verdict]=1
+    WPV[wattpulse_write_age_seconds]=0
+
+    wp_render_exposition WPV "$job" "$event"
 }

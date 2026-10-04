@@ -1,0 +1,111 @@
+# Alert rules for WattPulse.
+#
+# Copy into prometheus/rules/ and reference with rule_files. Every rule here is
+# about something a dashboard cannot tell you, which is the point: the dashboard
+# shows a value, the alert decides whether it is worth waking someone for.
+#
+# The freshness rule matters more than it looks. node_exporter does not expire a
+# textfile by age in current versions: if WattPulse stops, the file keeps its last
+# contents and keeps being served, so a healthy machine that has stopped being
+# monitored looks identical to a healthy machine. node_textfile_mtime_seconds is
+# the only way to tell them apart.
+
+groups:
+  - name: wattpulse
+    rules:
+      # --- Is it being measured at all? --------------------------------------
+      - alert: WattPulseNotReporting
+        expr: (node_textfile_scrape_error{file=~".*wattpulse.*"} == 1) or (time() - node_textfile_mtime_seconds{file=~".*wattpulse.*"} > 300)
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "WattPulse on {{ $labels.instance }} is not updating"
+          description: >-
+            The WattPulse textfile has not been rewritten for
+            {{ $value | humanizeDuration }}. Either the meter has stopped or the
+            file cannot be written. Until this clears, every WattPulse metric on
+            this host is frozen at its last value and must not be trusted.
+
+      # --- The faults --------------------------------------------------------
+      - alert: WattPulseFloorBreach
+        expr: wattpulse_floor_margin_v == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Supply below its critical floor on {{ $labels.instance }}"
+          description: >-
+            Verdict {{ $index }}. The rail has gone under the limit the hardware
+            itself calls critical. This is a hard fault, not a percentage.
+
+      - alert: WattPulseLoadSagHigh
+        expr: wattpulse_sag_loaded_pct >= 15
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Load sag {{ $value | printf \"%.1f\" }}% on {{ $labels.instance }}"
+          description: >-
+            The rail drops under load by this much. A supply with too little
+            headroom, or high resistance in the cable.
+
+      - alert: WattPulseCapacityLow
+        expr: wattpulse_health_pct < 80
+        for: 1h
+        labels:
+          severity: warning
+        annotations:
+          summary: "Battery at {{ $value | printf \"%.1f\" }}% of design on {{ $labels.instance }}"
+          description: >-
+            Worn cells sag under load exactly the way a bad adapter does, so this
+            is worth fixing before it is misdiagnosed as an adapter problem.
+
+      - alert: WattPulseAdapterUndersized
+        expr: wattpulse_adapter_w > 0 and wattpulse_power_w > wattpulse_adapter_w * 1.1
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Drawing more than the adapter is rated for on {{ $labels.instance }}"
+          description: >-
+            {{ $value | printf \"%.1f\" }} W from a {{ $labels.adapter }} W supply.
+            The battery is making up the difference, which is why it drains while
+            plugged in.
+
+      - alert: WattPulseRailNoise
+        expr: wattpulse_ripple_mv > 60
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "Rail noise {{ $value | printf \"%.0f\" }} mV on {{ $labels.instance }}"
+          description: >-
+            Standard deviation of the reported voltage. This is what a supply with
+            drying capacitors does before it browns out.
+
+      - alert: WattPulseConnectionEvents
+        # Rising, with no sag: a connector or cable fault rather than a capacity one.
+        expr: increase(wattpulse_events_total[1h]) > 4
+        for: 15m
+        labels:
+          severity: info
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} power events in an hour on {{ $labels.instance }}"
+          description: >-
+            Power state changes logged while the voltage held steady. Look at the
+            port and the cable, not at the adapter.
+
+      # --- Honesty about the measurement -------------------------------------
+      - alert: WattPulseLoadNotSustained
+        expr: wattpulse_samples_loaded > 3 and wattpulse_sag_loaded_pct < 5 and wattpulse_power_w > 0
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "No sag measured under load on {{ $labels.instance }}"
+          description: >-
+            Readings were taken while the load test ran and the rail did not move.
+            That is usually good news, but it is also what a thermally throttled
+            test looks like, so check that the load was really sustained before
+            believing a comfortable number.

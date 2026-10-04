@@ -103,6 +103,7 @@ WATTPULSE_INTERVAL=1
 WATTPULSE_FLOOR_HYSTERESIS=3
 WATTPULSE_SAG_WARN_PCT=99
 WATTPULSE_HEALTH_WARN_PCT=10
+WATTPULSE_RIPPLE_WARN_PCT=90
 EOF
 WATTPULSE_SYSFS_ROOT="$WORK/hyst/power_supply" \
 WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/hyst-events.log" \
@@ -142,21 +143,12 @@ assert_contains "load sag is exposed" "$metrics" "wattpulse_sag_loaded_pct{"
 assert_contains "capacity is exposed" "$metrics" "wattpulse_health_pct{"
 assert_contains "the host is a label" "$metrics" 'host="'
 assert_contains "there is a help-free value for each metric" "$metrics" "} "
-if have python3; then
-    # Prometheus rejects a line with no value, so check the shape of every line.
-    bad=$(printf '%s\n' "$metrics" | python3 -c '
-import re, sys
-bad = []
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    if not re.match(r"^[a-zA-Z_:][a-zA-Z0-9_:]*(\{.*\})? -?[0-9.eE+]+$", line):
-        bad.append(line)
-print(len(bad))
-')
-    assert_eq "every metric line is valid exposition format" "$bad" "0"
-fi
+# Format validation belongs to tests/prometheus, which checks it properly and
+# against the real node_exporter. What matters here is that the tool publishes the
+# new readings at all.
+assert_contains "ripple is published as a metric" "$metrics" "wattpulse_ripple_mv{"
+assert_contains "the load level is published" "$metrics" "wattpulse_load_avg{"
+
 # the sink and the tool must publish the same metric names, or a dashboard built
 # on one silently loses series when someone switches to the other
 # The metric names the pushgateway sink publishes come from wp_exposition in
@@ -214,6 +206,76 @@ if [[ $spark == █*▁ ]]; then ok "the sparkline descends"; else no "the spark
 
 out=$(WATTPULSE_HISTORY="$WORK/missing.csv" NO_COLOR=1 "$WP" --report-history 2>&1)
 assert_contains "a missing history explains how to start one" "$out" "--history"
+
+printf '\n\033[1mripple: rail noise before a brownout\033[0m\n'
+
+# A rail that is noisy but sits right on its nominal voltage: what a supply with
+# drying capacitors looks like. The average is fine, so only the noise gives it
+# away, and that is the whole reason ripple is measured.
+mkdir -p "$WORK/fixtures/ripple/power_supply/BAT0"
+cp "$FIXTURES/macbook/power_supply/BAT0"/* "$WORK/fixtures/ripple/power_supply/BAT0/" 2>/dev/null
+printf '95\n' > "$WORK/fixtures/ripple/power_supply/BAT0/energy_full_design"
+printf '95000000\n' > "$WORK/fixtures/ripple/power_supply/BAT0/energy_full"
+printf '12600000\n' > "$WORK/fixtures/ripple/power_supply/BAT0/voltage_now"
+
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/ripple/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -t 4 -i 1 --no-journal --jsonl "$WORK/ripple.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/ripple.jsonl")" > "$WORK/ripple.json"
+assert_eq "a steady rail has no ripple" "$(json_get "$WORK/ripple.json" ripple_mv)" "0"
+assert_eq "a steady rail is healthy" "$(json_get "$WORK/ripple.json" verdict)" "HEALTHY"
+
+# The same rail with 180 mV of wobble: about 7% of 12.6 V, which is under the sag
+# threshold and nowhere near the floor, so nothing else would catch it.
+rm -rf "$WORK/fixtures/noisy"
+cp -r "$WORK/fixtures/ripple" "$WORK/fixtures/noisy"
+cat > "$WORK/wobble.sh" <<'WOBBLE'
+#!/usr/bin/env bash
+# Rewrites voltage_now while the session runs, alternating either side of nominal.
+target="$1"
+i=0
+while [[ -e $target ]]; do
+    i=$(( i + 1 ))
+    if (( i % 2 )); then printf '12900000\n' > "$target"; else printf '12300000\n' > "$target"; fi
+    sleep 1
+done
+WOBBLE
+chmod +x "$WORK/wobble.sh"
+"$WORK/wobble.sh" "$WORK/fixtures/noisy/power_supply/BAT0/voltage_now" &
+wobble_pid=$!
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/noisy/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_RIPPLE_WARN_PCT=1 \
+WATTPULSE_RIPPLE_MIN_SAMPLES=3 WATTPULSE_FLOOR_HYSTERESIS=1 \
+WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" \
+NO_COLOR=1 "$WP" -t 6 -i 1 --no-journal --jsonl "$WORK/noisy.jsonl" >/dev/null 2>&1
+kill "$wobble_pid" 2>/dev/null
+wait "$wobble_pid" 2>/dev/null
+printf '%s' "$(tail -1 "$WORK/noisy.jsonl")" > "$WORK/noisy.json"
+ripple=$(json_get "$WORK/noisy.json" ripple_mv)
+if [[ $ripple != null && ${ripple%.*} -gt 100 ]]; then
+    ok "noise on the rail is measured ($ripple mV)"
+else
+    no "noise on the rail is measured" "got [$ripple] mV"
+fi
+assert_eq "noise below the sag threshold is still a fault" "$(json_get "$WORK/noisy.json" verdict_cause)" "ripple"
+assert_contains "the reason names the noise" "$(json_get "$WORK/noisy.json" verdict_reason)" "basis points"
+
+printf '\n\033[1mload: a sag number has to say what load it was measured at\033[0m\n'
+
+load=$(json_get "$WORK/noisy.json" load_avg)
+if [[ $load == null ]]; then
+    no "the load average is recorded" "null"
+else
+    ok "the load average is recorded ($load)"
+fi
+assert_eq "load sustainability is reported" "$(json_get "$WORK/noisy.json" load_sustained)" "true"
+
+out=$(WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+    WATTPULSE_HISTORY=/dev/null WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -t 3 -i 1 --no-journal 2>&1)
+assert_contains "the summary reports the load level" "$out" "LOAD:"
 
 printf '\n\033[1mprobe: the fleet view\033[0m\n'
 

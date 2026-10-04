@@ -4,6 +4,61 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.2.0
+
+Prometheus done properly, and two things that make a sag number trustworthy.
+
+### Added
+
+- `# HELP` and `# TYPE` on every metric. Without a type Prometheus treats a series
+  as untyped, and `rate()` and `increase()` do nothing useful with it.
+  `wattpulse_events_total` is declared as a counter with the required `_total`
+  suffix, so alerts can compute a rate over kernel power events.
+- One metric definition table, in `lib/common.sh`, used by both the tool and the
+  pushgateway sink. The previous version kept the list in both places with a test
+  comparing them, which is a test that fails only after someone adds a metric and
+  forgets the other list.
+- `wattpulse_info` and `wattpulse_verdict` as info metrics carrying the verdict as a
+  label, plus `wattpulse_up` and `wattpulse_write_age_seconds`.
+- Rail noise: `wattpulse_ripple_mv`, the standard deviation of the readings, and a
+  `ripple` verdict cause. A supply with drying capacitors shows noise while its
+  average voltage still looks right, which is the failure that stays invisible until
+  it browns out. Integer square root, since bash has no floating point and `bc` is
+  gone.
+- Load validity: `wattpulse_load_avg` and `load_sustained`, plus `ripple_mv`,
+  `ripple_pct`, `load_avg`, `load_under_test` and `load_sustained` in the payload. A
+  stress test that gets thermally throttled part way through applies less load at the
+  end, so a rail that sagged early and recovered flatters itself. The summary now
+  says when a load was not sustained.
+- `packaging/node_exporter/`: a node_exporter unit, a Prometheus scrape config and
+  alert rules, including the staleness rule.
+- A conformance suite for the exposition format: every sample line valid, a type
+  before every first sample, no duplicate series, counters suffixed, label values
+  escaped, mode 0644, and a round trip against a real node_exporter binary when one
+  is available.
+- CI fetches node_exporter, verifies the publisher's checksums, and runs the
+  conformance suite against it.
+
+### Fixed
+
+- **The metrics file was written mode 0600.** `mktemp` creates 0600 and the rename
+  preserves it, so node_exporter, running as its own user, skipped the file in
+  silence. Every metric would have been missing with nothing to show for it.
+- **Staleness was documented wrong.** The claim was that node_exporter expires a
+  textfile by age. It does not: `--collector.textfile.max-age` was removed years
+  ago. What exists is `node_textfile_mtime_seconds` and
+  `node_textfile_scrape_error`, so that is what the alert rules use. A stopped
+  WattPulse keeps serving its last values, which is the failure mode this tool is
+  supposed to prevent, so it now has an alert of its own.
+- A metric with no help or type wrote a partial file instead of refusing to write
+  one, which loses metrics silently rather than visibly.
+- `integer_sqrt` was accumulating digits rather than taking a root, so ripple read
+  119583 mV on a 400 mV wobble.
+- The Prometheus renderer treated the host label as a metric and refused to write
+  anything.
+- The tool did not source the shared renderer, so `--metrics` produced a file with
+  one byte in it and no error.
+
 ## 4.1.0
 
 Hardware support through a reader layer, and the monitoring pieces that were
@@ -27,8 +82,10 @@ catches a dying supply before it browns out.
   under load, and still discharging is reported as `adapter_undersized`.
 - `--metrics FILE` writes Prometheus exposition text for the node_exporter
   textfile collector, atomically, every sample. Deliberately not an HTTP listener:
-  node_exporter already serves the file with staleness from its mtime, so there
-  is no port and no second daemon.
+  node_exporter already serves the file, so there is no port and no second daemon.
+  The staleness claim in this release was wrong: current node_exporter has no age
+  limit on textfiles, so a stopped WattPulse keeps being served at its last value.
+  Corrected in 4.2.0.
 - MQTT Home Assistant auto-discovery: retained discovery config turns each host
   into one device with a sensor per measurement, a `problem` binary sensor, a
   `verdict` enum sensor and a last-event sensor, with availability through a last

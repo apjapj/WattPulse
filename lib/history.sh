@@ -274,6 +274,12 @@ explain() {
     [[ -n ${PS_CYCLES:-} ]] && printf ' over %s cycles' "${PS_CYCLES}"
     printf '\n'
     printf '    loaded sag    %s%% over %s sample(s) under load\n' "$sag_loaded" "$SAMPLE_COUNT_LOAD"
+    if (( SAMPLE_COUNT_LOAD > 0 )); then
+        printf '    load          %s average, peak %s, %s\n' \
+            "$(bp_str "$(load_loaded_avg)")" "$(bp_str "$LOAD_PEAK_TENTHS")" \
+            "$( $LOAD_SUSTAINED && printf 'sustained' || printf 'NOT SUSTAINED, so the sag figure is optimistic' )"
+    fi
+    printf '    rail noise    %s mV\n' "$(ripple_stddev_mv)"
     [[ -n $adapter ]] && printf '    adapter       rated %s W, drawing %s W\n' \
         "$adapter" "$( [[ -n ${PS_POWER_MW:-} ]] && jdec "$PS_POWER_MW" 1000 0 || printf 'unknown')"
     local reason; reason=$(wp_ctx_get vcgencmd_throttle_reason_now)
@@ -312,9 +318,19 @@ explain() {
             printf '    3. If it persists on mains with a known good adapter, the DC port or the\n'
             printf '       board is next.\n'
             ;;
+        ripple)
+            printf '    The rail is noisy while its average voltage still looks correct. That is\n'
+            printf '    what a supply with drying capacitors does, usually years before it browns\n'
+            printf '    out. Nothing else measures this.\n'
+            printf '\n  %s\n' "${C_BOLD}Do this, in order${C_RESET}"
+            printf '    1. Nothing urgent. This is a reason to buy the replacement, not to panic.\n'
+            printf '    2. Keep an eye on the history: a rising trend is the failure progressing.\n'
+            printf '    3. If it reaches the sag threshold under load, treat it as a fault.\n'
+            ;;
         sag)
             printf '    The rail holds at rest and collapses under load. That is the signature of\n'
             printf '    a supply with too little headroom, or of high resistance in the cable.\n'
+            $LOAD_SUSTAINED || printf '    Note the load was not sustained, so this figure is optimistic.\n'
             printf '\n  %s\n' "${C_BOLD}Do this, in order${C_RESET}"
             printf '    1. A cable is the cheapest thing to change and the most common fault.\n'
             printf '    2. Compare the minimum voltage with the floor above: the margin is small\n'

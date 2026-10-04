@@ -51,6 +51,21 @@ jobs:
       - name: Completion script parses
         run: bash -n packaging/completions/wattpulse.bash
 
+      - name: Systemd units pass systemd-analyze verify
+        run: |
+          set -uo pipefail
+          # Unit files with a typo in an ExecStart or a bad directive are accepted
+          # by systemd-analyze in a way that only shows up at boot.
+          bad=0
+          for unit in packaging/systemd/* packaging/node_exporter/*.service; do
+            if systemd-analyze verify "$unit" 2>&1 | grep -qv "Unit .* not found"; then
+              echo "--- $unit"
+              systemd-analyze verify "$unit" 2>&1 | head -5
+              bad=1
+            fi
+          done
+          exit $bad
+
       - name: Bash syntax check
         run: |
           set -euo pipefail
@@ -81,6 +96,51 @@ jobs:
 
       - name: Test suites
         run: make test
+
+      - name: Fetch node_exporter
+        # The Prometheus tests check the exposition format directly, and then
+        # against the real exporter when a binary is available. A file that
+        # node_exporter rejects is a silent failure at runtime, so this is the
+        # check that is worth having a binary for.
+        run: |
+          set -euo pipefail
+          VERSION=1.9.1
+          case "$(uname -m)" in
+            x86_64)  ARCH=amd64 ;;
+            aarch64) ARCH=arm64 ;;
+            *) echo "unsupported arch $(uname -m)"; exit 0 ;;
+          esac
+          TARBALL="node_exporter-${VERSION}.linux-${ARCH}.tar.gz"
+          BASE="https://github.com/prometheus/node_exporter/releases/download/v${VERSION}"
+          curl -sSL --fail -o "/tmp/$TARBALL" "$BASE/$TARBALL"
+          curl -sSL --fail -o /tmp/ne-checksums.txt "$BASE/sha256sums.txt"
+          expected=$(grep " $TARBALL\$" /tmp/ne-checksums.txt | awk '{print $1}')
+          actual=$(sha256sum "/tmp/$TARBALL" | awk '{print $1}')
+          [ -n "$expected" ] || { echo "tarball not listed in publisher checksums"; exit 1; }
+          [ "$expected" = "$actual" ] || { echo "checksum mismatch"; exit 1; }
+          tar -xzf "/tmp/$TARBALL" -C /tmp
+          install -m 0755 "/tmp/node_exporter-${VERSION}.linux-${ARCH}/node_exporter" /usr/local/bin
+          node_exporter --version
+
+      - name: Prometheus exposition tests, against the real exporter
+        run: |
+          WATTPULSE_NODE_EXPORTER=/usr/local/bin/node_exporter ./tests/prometheus/run-prom-tests.sh
+
+      - name: Alert rules and scrape config parse
+        run: |
+          set -euo pipefail
+          python3 -c '
+          import yaml, sys
+          for f in ["packaging/node_exporter/prometheus-wattpulse.yml",
+                    "packaging/node_exporter/wattpulse-alerts.yml",
+                    "packaging/grafana/wattpulse.json"]:
+              if f.endswith(".json"):
+                  import json; json.load(open(f))
+              else:
+                  yaml.safe_load(open(f))
+              print("valid:", f)
+          '
+          python3 -m pip install --quiet --disable-pip-version-check pyyaml
 
       - name: Doctor on a machine with no battery
         # A runner has no power supply at all. This is the case that used to print a minimum voltage

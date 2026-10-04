@@ -1,0 +1,29 @@
+# Prometheus scrape configuration for WattPulse.
+#
+# Merge into prometheus.yml:
+#   scrape_configs:
+#     - job_name: wattpulse
+#       static_configs:
+#         - targets: ['node1:9100', 'node2:9100']
+#
+# One job for every host is deliberate: the target is the node, not WattPulse, so
+# the job label identifies the machine and node_exporter's own metrics come along
+# with WattPulse's in the same scrape.
+
+scrape_configs:
+  - job_name: wattpulse
+    scrape_interval: 30s
+    scrape_timeout: 10s
+    static_configs:
+      - targets:
+          - 127.0.0.1:9100
+        labels:
+          site: home
+    # The file is rewritten on every sample. If WattPulse is mid write the
+    # rename is atomic, so this never catches a partial document, but the metric
+    # node_textfile_scrape_error below is the thing to alert on if it ever does.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'wattpulse_.*'
+        target_label: component
+        replacement: wattpulse
