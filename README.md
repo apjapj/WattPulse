@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.7.0**
+Current version: **v4.8.0**
 
 ## Historical origins
 
@@ -42,6 +42,11 @@ doing, what the wear costs, and whether the dock makes a difference.
   reported percentage, which drivers update in whole percent and which is far too
   coarse to time anything with. A rate of zero is published as `0.0`, not as null,
   because a rate of zero with a good adapter is the finding.
+  `--track-charge` remembers the last reading in a one line file, so a later `--once`
+  can publish a rate. Without it the figure is always absent in exactly the mode used
+  for a quick check. A reading from another pack or one that has gone stale is ignored,
+  and a rate measured across two runs never claims a stall, because the gap between
+  them includes whatever the machine was doing.
 - **Charge stall detection.** On mains, charging, under load, and the charge state
   not moving for several samples is a pack that will not take a charge. Outside a
   load test nothing is claimed, because a slow charge on an idle laptop is normal.

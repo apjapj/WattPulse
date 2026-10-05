@@ -1,4 +1,4 @@
-.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.7.0" "User Commands"
+.TH WATTPULSE 1 "2026-10-04" "wattpulse 4.8.0" "User Commands"
 .SH NAME
 wattpulse \- power diagnostics for Linux laptops, single board computers and desktops
 .SH SYNOPSIS
@@ -92,6 +92,18 @@ Disable ANSI colour. \fBNO_COLOR\fR in the environment does the same.
 .TP
 .B \-\-history
 Append one row a day to the health history, which is what makes drift visible.
+.TP
+.B \-\-track\-charge
+Remember the last charge reading in a small state file, so a later
+.B \-\-once
+can publish a charge rate. A rate is a delta between two readings and one run is
+one reading, so without this the figure is always absent in the mode used for a
+quick check. The remembered reading is ignored when it is older than
+.BR WATTPULSE_CHARGE_RATE_MAX_AGE ,
+or belongs to a different pack, and a rate measured across two runs never raises a
+stall: the gap between them includes whatever the machine was doing in between.
+Implied by
+.BR \-\-history .
 .TP
 .B \-\-no\-history
 Never write history.
@@ -218,6 +230,14 @@ Reader names, space or comma separated.
 .TP
 .B WATTPULSE_HISTORY
 Path of the health history file.
+.TP
+.B WATTPULSE_CHARGE_STATE
+Path of the one line file holding the last charge reading, so a rate can be
+measured across separate runs. Set it empty to turn that off.
+.TP
+.B WATTPULSE_CHARGE_RATE_MAX_AGE
+How old that remembered reading may be, in seconds. Default 14400, four hours. A
+rate measured across an unplug or across a night is not a charge rate.
 .TP
 .B WATTPULSE_JOURNAL_SUDO
 How journalctl is invoked. Unset means sudo for a non root user. Set it empty when

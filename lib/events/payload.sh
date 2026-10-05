@@ -104,6 +104,10 @@ build_payload() {
     kv load_avg_before "$(bp_str "$LOAD_AVG_BEFORE_TENTHS")"
     kv load_running_max "$LOAD_RUNNING_MAX"
     kvb load_contaminated "$LOAD_CONTAMINATED"
+    # Whether the rate came from a remembered reading rather than from two samples
+    # in this run. A consumer that averages rates should know which it is looking
+    # at: across invocations the gap includes whatever the machine was doing.
+    kvb charge_rate_cross_run "$CHARGE_SEED_CROSS"
     kvb load_sustained "$LOAD_SUSTAINED"
     kv sag_loaded_pct "$(sag_loaded_pct)"
     kv sag_idle_pct "$(sag_idle_pct)"

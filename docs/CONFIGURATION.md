@@ -67,6 +67,29 @@ separate fixes, so they are separate settings.
 | Key | Default | Notes |
 | :--- | :--- | :--- |
 | `WATTPULSE_CHARGE_STALL_SAMPLES` | `3` | Consecutive samples with the charge state not moving before a stall is called. Only judged under load, because an idle machine trickles by design |
+| `WATTPULSE_CHARGE_STATE` | `~/.local/state/wattpulse/charge.state` | One line remembering the last charge reading, so a later `--once` can publish a rate. Empty turns it off |
+| `WATTPULSE_CHARGE_RATE_MAX_AGE` | `14400` | How old that remembered reading may be, in seconds. Four hours by default: a rate measured across an unplug or across a night is not a charge rate |
+
+### Measuring a charge rate from `--once`
+
+A rate is a delta between two readings, and `--once` is one reading, so without this the
+figure is permanently absent in the mode used for a quick check:
+
+```bash
+wattpulse --once --track-charge     # remembers this reading, no rate yet
+wattpulse --once --track-charge     # publishes the rate between the two
+```
+
+`--history` implies `--track-charge`, since that consent is already given and the file
+belongs beside the history file. Nothing is written otherwise, for the same reason history
+is opt in.
+
+Three rules keep the remembered reading honest. A reading belonging to a different supply
+is ignored, because a rate between two packs is meaningless. A reading older than
+`WATTPULSE_CHARGE_RATE_MAX_AGE` is ignored, because the gap includes whatever the machine
+was doing in between. And a rate measured across two runs never raises a stall, for the same
+reason: the payload reports `charge_rate_cross_run` so anything averaging these rates can
+tell which kind it is looking at.
 | `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | `350` | Price of a replacement watt hour, in thousandths, so the default is 0.35 per watt hour. Set it to 0 to stop putting a money figure on the wear |
 | `WATTPULSE_PD_FLAP_MAX` | `4` | Voltage renegotiations on a USB source before the link is called unstable |
 

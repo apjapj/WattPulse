@@ -79,6 +79,23 @@ clock_off() {
     unset WATTPULSE_TEST_CLOCK
 }
 
+# A clock left on leaks into every later section: time stops advancing where the
+# test expects it to, and the failure lands somewhere unrelated. Caught here rather
+# than by whichever test happens to notice, which is how it survived once already.
+clock_balanced() {
+    local on off
+    on=$(grep -c '^clock_on$' "${BASH_SOURCE[0]}")
+    off=$(grep -c '^clock_off$' "${BASH_SOURCE[0]}")
+    if (( on != off )); then
+        printf '%d passed, %d failed\n' "$PASS" "$(( FAIL + 1 ))"
+        printf '  FAIL  the fake clock is turned on %d times and off %d times\n' "$on" "$off"
+        exit 1
+    fi
+}
+# Appended rather than replacing: the cleanup trap above has to keep running.
+trap clock_balanced EXIT
+trap 'clock_balanced; rm -rf "$WORK"' EXIT
+
 printf '\033[1mverdict: a battery discharging on mains under load\033[0m\n'
 
 # The adapter case: the rail holds, capacity is perfect, but the machine draws
@@ -321,6 +338,7 @@ WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" \
 NO_COLOR=1 "$WP" -t 6 -i 1 --no-journal --jsonl "$WORK/noisy.jsonl" >/dev/null 2>&1
 kill "$wobble_pid" 2>/dev/null
 wait "$wobble_pid" 2>/dev/null
+clock_off
 printf '%s' "$(tail -1 "$WORK/noisy.jsonl")" > "$WORK/noisy.json"
 ripple=$(json_get "$WORK/noisy.json" ripple_mv)
 if [[ $ripple != null && ${ripple%.*} -gt 100 ]]; then
@@ -652,6 +670,67 @@ if [[ -s $WORK/alert2.log ]]; then
     no "a worn pack is reported, not paged" "$(cat "$WORK/alert2.log")"
 else
     ok "a worn pack is reported, not paged"
+fi
+
+printf '\n\033[1mcharge rate across runs: --once can finally show one\033[0m\n'
+
+# A rate is a delta between two readings and --once is one reading, so the headline
+# number was permanently absent in the mode people use for a quick check. A small
+# opt in state file lets a later run measure it.
+rm -f "$WORK/charge.state"
+printf '30500000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_now"
+once_charge() { # once_charge <state file>
+    WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_READER_ORDER=sysfs \
+    WATTPULSE_CHARGE_STATE="$1" WATTPULSE_CHARGE_RATE_MAX_AGE=3600 \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+        "$WP" --once --no-journal --track-charge
+}
+
+out=$(once_charge "$WORK/charge.state")
+printf '%s' "$out" > "$WORK/once1.json"
+assert_eq "the first run cannot know a rate" "$(json_get "$WORK/once1.json" charge_rate_pct_hour)" "null"
+assert_contains "but it is remembered for the next one" "$(cat "$WORK/charge.state" 2>/dev/null)" "61500000"
+
+sleep 2
+printf '32000000\n' > "$WORK/fixtures/charging/power_supply/BAT0/energy_now"
+out=$(once_charge "$WORK/charge.state")
+printf '%s' "$out" > "$WORK/once2.json"
+rate=$(json_get "$WORK/once2.json" charge_rate_pct_hour)
+if [[ $rate != null ]] && (( ${rate%%.*} > 0 )); then
+    ok "a later --once publishes the rate ($rate% per hour)"
+else
+    no "a later --once publishes the rate" "got [$rate]"
+fi
+assert_eq "and says the reading came from a previous run" \
+    "$(json_get "$WORK/once2.json" charge_rate_cross_run)" "true"
+assert_eq "a rate across runs never claims a stall" \
+    "$(json_get "$WORK/once2.json" charge_stalled)" "false"
+
+# A remembered reading from a different pack, or an old one, is not a baseline.
+printf '%s\t30000000\t61500000\tAC\n' "$(date +%s)" > "$WORK/charge.state"
+out=$(once_charge "$WORK/charge.state")
+printf '%s' "$out" > "$WORK/once3.json"
+assert_eq "a reading from another supply is not a baseline" \
+    "$(json_get "$WORK/once3.json" charge_rate_pct_hour)" "null"
+
+printf '%s\t30000000\t61500000\tBAT0\n' "$(( $(date +%s) - 7200 ))" > "$WORK/charge.state"
+out=$(once_charge "$WORK/charge.state")
+printf '%s' "$out" > "$WORK/once4.json"
+assert_eq "a reading that has gone stale is not a baseline" \
+    "$(json_get "$WORK/once4.json" charge_rate_pct_hour)" "null"
+
+# Consent: nothing is persisted unless it is asked for, the same rule history has.
+rm -f "$WORK/untracked.state"
+WATTPULSE_SYSFS_ROOT="$WORK/fixtures/charging/power_supply" \
+WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_READER_ORDER=sysfs \
+WATTPULSE_CHARGE_STATE="$WORK/untracked.state" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" --once --no-journal >/dev/null 2>&1
+if [[ -e $WORK/untracked.state ]]; then
+    no "nothing is written to a home directory unasked" "state file was created"
+else
+    ok "nothing is written to a home directory unasked"
 fi
 
 printf '\n\033[1mwear: what the lost capacity costs\033[0m\n'

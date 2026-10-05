@@ -4,6 +4,31 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.8.0
+
+The charge rate, in the mode people actually use to check it.
+
+### Added
+
+- **`--track-charge`.** A charge rate is a delta between two readings and `--once` is
+  one reading, so `charge_rate_pct_hour` was permanently null in the mode used for a
+  quick check, on a feature whose whole purpose is that number. One small file
+  remembers the last reading and its timestamp, and a later run measures the rate
+  across the two. Implied by `--history`, which already asks for the same consent and
+  keeps its file in the same place.
+- `WATTPULSE_CHARGE_STATE` and `WATTPULSE_CHARGE_RATE_MAX_AGE`, and
+  `charge_rate_cross_run` in the payload so anything averaging rates can tell a rate
+  measured across two runs from one measured within a run.
+
+### Fixed
+
+- A fake clock left switched on in the feature suite leaked into every later section,
+  where time stopped advancing as the test expected. The failure surfaced far from the
+  cause, in the charge-rate test. A guard now fails the suite if the clock is not turned
+  off as many times as it was turned on.
+- A test helper read boolean `false` back as `null`; jq's `//` treats false as absent.
+  Recorded under 4.7.0, where it was found.
+
 ## 4.7.0
 
 The load behind a sag figure, which is the one measurement that was quietly wrong.

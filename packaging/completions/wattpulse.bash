@@ -25,7 +25,7 @@ _wattpulse() {
         -t --timer -s --stress --stress-secs --once
         --no-journal --no-dim
         -l --log-file -o --report --jsonl --metrics
-        --history --no-history --report-history --days
+        --history --track-charge --no-history --report-history --days
         --tag --compare --list-tags
         --explain --probe --test-sink --doctor --selftest -j --json
         --plugins --plugin-dir --no-plugins --list-plugins

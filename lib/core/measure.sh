@@ -251,6 +251,63 @@ CAPACITY_COST=""
 CAPACITY_COST_MI=0
 CHARGE_STALL_SAMPLES=0
 CHARGE_STALLED=false
+CHARGE_SEED_CROSS=false
+TRACK_CHARGE=false
+
+# ---------------------------------------------------------------------------
+# Remembering the last charge reading.
+#
+# A charge rate is a delta between two readings, and --once is one reading, so the
+# headline number was permanently null in the mode people use for a quick check. A
+# small file holding the previous reading and its timestamp lets a later run measure
+# the rate across invocations, which is how somebody watching a pack fill over an
+# afternoon actually uses this.
+#
+# It is opt in, for the same reason history is: a diagnostic does not write into a
+# user's home directory unasked. --history implies it, since that consent is already
+# given and the file belongs beside the history file.
+# ---------------------------------------------------------------------------
+charge_state_read() {
+    CHARGE_SEEN_UWH=""
+    CHARGE_SEEN_AT=0
+    CHARGE_SEED_CROSS=false
+    local file=${WATTPULSE_CHARGE_STATE:-}
+    [[ -n $file && -r $file ]] || return 1
+    local line
+    read -r line < "$file" 2>/dev/null || return 1
+    local -a f=()
+    local IFS=$'\t'
+    read -r -a f <<< "$line"
+    (( ${#f[@]} >= 4 )) || return 1
+    [[ ${f[0]} =~ ^[0-9]+$ && ${f[1]} =~ ^[0-9]+$ ]] || return 1
+    # Only the same supply. A rate between two different packs is meaningless.
+    [[ ${f[3]} == "${PS_SUPPLY_NAME:-}" ]] || return 1
+    local age=$(( $(date +%s) - f[0] ))
+    (( age < 0 )) && return 1
+    (( age > WATTPULSE_CHARGE_RATE_MAX_AGE )) && return 1
+    CHARGE_SEEN_UWH=${f[1]}
+    CHARGE_SEEN_AT=${f[0]}
+    CHARGE_SEED_CROSS=true
+    return 0
+}
+
+charge_state_write() {
+    $TRACK_CHARGE || return 0
+    local file=${WATTPULSE_CHARGE_STATE:-}
+    [[ -n $file && $file != /dev/null ]] || return 0
+    [[ $PS_ENERGY_NOW_UWH =~ ^[0-9]+$ ]] || return 0
+    local dir=${file%/*}
+    if [[ -n $dir && $dir != "$file" && ! -d $dir ]]; then
+        mkdir -p "$dir" 2>/dev/null || return 0
+    fi
+    # Written through a temporary file and moved into place, because a reader on the
+    # next run that catches a half written line would see no previous reading at all.
+    printf '%s\t%s\t%s\t%s\n' "$(date +%s)" "$PS_ENERGY_NOW_UWH" \
+        "${PS_ENERGY_FULL_UWH:-0}" "${PS_SUPPLY_NAME:-}" > "$file.tmp" 2>/dev/null \
+        || return 0
+    mv -f "$file.tmp" "$file" 2>/dev/null || rm -f "$file.tmp" 2>/dev/null
+    return 0
+}
 
 charge_update() {
     local now energy_now energy_full design_uwh
@@ -260,6 +317,13 @@ charge_update() {
     now=$(date +%s)
     [[ -z $energy_now || ! $energy_now =~ ^[0-9]+$ ]] && return 0
     [[ ! $energy_full =~ ^[0-9]+$ || "$energy_full" -le 0 ]] && return 0
+
+    # One reading in this process and nothing remembered means no rate is possible.
+    # A remembered reading from a previous run means it is, which is the whole point
+    # of the file.
+    if [[ -z $CHARGE_SEEN_UWH ]] && $TRACK_CHARGE; then
+        charge_state_read || true
+    fi
 
     # Time to full only means something while charging, and only when the pack is
     # not already full, where it would be zero and divide badly.
@@ -287,17 +351,24 @@ charge_update() {
             CHARGE_RATE_SET=true
 
             # A stall: charging, on mains, and the charge state is not moving.
-            # Only judged under load, because an idle machine trickles.
-            local loaded=false
-            [[ -n $STRESS_PID ]] && loaded=true
-            if $loaded && (( d_energy <= 0 )); then
-                CHARGE_STALL_SAMPLES=$(( CHARGE_STALL_SAMPLES + 1 ))
-                if (( CHARGE_STALL_SAMPLES >= WATTPULSE_CHARGE_STALL_SAMPLES )); then
-                    CHARGE_STALLED=true
-                fi
-            else
+            # Only judged under load, because an idle machine trickles. Never
+            # judged across two runs: the gap between them includes whatever the
+            # machine was doing in between, so "not moving" there means nothing.
+            if $CHARGE_SEED_CROSS; then
                 CHARGE_STALL_SAMPLES=0
                 CHARGE_STALLED=false
+            else
+                local loaded=false
+                [[ -n $STRESS_PID ]] && loaded=true
+                if $loaded && (( d_energy <= 0 )); then
+                    CHARGE_STALL_SAMPLES=$(( CHARGE_STALL_SAMPLES + 1 ))
+                    if (( CHARGE_STALL_SAMPLES >= WATTPULSE_CHARGE_STALL_SAMPLES )); then
+                        CHARGE_STALLED=true
+                    fi
+                else
+                    CHARGE_STALL_SAMPLES=0
+                    CHARGE_STALLED=false
+                fi
             fi
         fi
     fi
@@ -319,6 +390,7 @@ charge_update() {
             CAPACITY_COST=$(jdec "$CAPACITY_COST_MI" 1000 2)
         fi
     fi
+    charge_state_write
     return 0
 }
 

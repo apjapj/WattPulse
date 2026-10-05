@@ -45,6 +45,8 @@ OUTPUT:
 
 HISTORY:
       --history          Append one row a day to the health history.
+      --track-charge     Remember the last charge reading, so a later --once can
+                         publish a charge rate. Implied by --history.
       --no-history       Never write history, even if configured to.
       --report-history   Print the history table, trend sparklines and drift.
       --days N           Window for --report-history (default 90).

@@ -51,6 +51,15 @@ WATTPULSE_LOAD_CPUS="${WATTPULSE_LOAD_CPUS:-0}"
 # drying out shows this long before it browns out.
 WATTPULSE_RIPPLE_WARN_PCT="${WATTPULSE_RIPPLE_WARN_PCT:-3.0}"
 WATTPULSE_RIPPLE_MIN_SAMPLES="${WATTPULSE_RIPPLE_MIN_SAMPLES:-4}"
+# One small file remembering the last charge reading, so a rate can be measured
+# across separate runs. Empty means off. Written only when --track-charge asks for
+# it, or when history is being written, because persisting anything unasked into a
+# user's home directory is not a diagnostic's job.
+WATTPULSE_CHARGE_STATE="${WATTPULSE_CHARGE_STATE:-$HOME/.local/state/wattpulse/charge.state}"
+# How old that remembered reading may be. A rate measured across an unplug, or
+# across a night, is not a charge rate, so an old reading is ignored rather than
+# averaged into one.
+WATTPULSE_CHARGE_RATE_MAX_AGE="${WATTPULSE_CHARGE_RATE_MAX_AGE:-14400}"
 # What a worn pack cost, in currency per watt hour. The default is a mid range
 # replacement cell price, and it exists to turn a percentage into a number.
 WATTPULSE_CAPACITY_COST_MILLI_PER_WH="${WATTPULSE_CAPACITY_COST_MILLI_PER_WH:-350}"
