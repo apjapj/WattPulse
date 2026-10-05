@@ -4,37 +4,36 @@
 # `wattpulse.sh --plugins mqtt` publishes. Every entity below comes from the
 # retained <topic>/state message, so there is no YAML polling anywhere.
 #
-# To use it, replace wattpulse_host below with the suffix Home Assistant gave the
-# device, which is the first part of the unique ids. The quickest way to see it is
-# the Developer Tools -> States view.
+# Home Assistant builds each entity id from the device name, which is
+# "WattPulse <hostname>", and the entity name. For a host called `myhost` that is
+# sensor.wattpulse_myhost_supply_voltage. Replace `myhost` with your hostname, with
+# anything that is not a letter or a digit written as an underscore. If an id
+# differs, Developer tools -> States shows the real one.
 
 type: vertical-stack
-title: Power
 cards:
   - type: entities
-    title: Supply
+    title: Power
     show_header_toggle: false
     entities:
-      - entity: sensor.wattpulse_host_verdict
+      - entity: sensor.wattpulse_myhost_verdict
         name: Verdict
-      - entity: sensor.wattpulse_host_voltage
+      - entity: sensor.wattpulse_myhost_last_event
+        name: Why
+      - entity: sensor.wattpulse_myhost_supply_voltage
         name: Voltage
-      - entity: sensor.wattpulse_host_sag_loaded
+      - entity: sensor.wattpulse_myhost_sag_under_load
         name: Sag under load
-      - entity: sensor.wattpulse_host_health
+      - entity: sensor.wattpulse_myhost_battery_capacity
         name: Battery capacity
-      - entity: sensor.wattpulse_host_adapter
+      - entity: sensor.wattpulse_myhost_adapter_rating
         name: Adapter rating
-      - entity: sensor.wattpulse_host_events
+      - entity: sensor.wattpulse_myhost_power_events
         name: Power events
 
-  - type: entities
+  - type: history-graph
     title: Trend
-    show_header_toggle: false
+    hours_to_show: 24
     entities:
-      - entity: sensor.wattpulse_host_voltage
-        type: history-graph
-        hours_to_show: 24
-      - entity: sensor.wattpulse_host_sag_loaded
-        type: history-graph
-        hours_to_show: 24
+      - entity: sensor.wattpulse_myhost_supply_voltage
+      - entity: sensor.wattpulse_myhost_sag_under_load

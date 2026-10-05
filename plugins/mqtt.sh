@@ -12,20 +12,26 @@
 #   WATTPULSE_MQTT_DISCOVER set to 1 to publish Home Assistant discovery config,
 #                          1 by default. Set 0 for a plain MQTT setup.
 #   WATTPULSE_MQTT_PREFIX  discovery topic prefix, default homeassistant
+#   WATTPULSE_MQTT_EXPIRE_AFTER  seconds after which Home Assistant marks every
+#                          entity unavailable if nothing has been published.
+#                          Unset by default. This is how a machine that stopped
+#                          reporting is noticed: a will is not, see below.
 #
 # Requires mosquitto_pub.
 #
-# Two topics per event, plus one per entity when discovery is on:
+# Five topics per event, plus one per entity when discovery is on:
 #
-#   <topic>/state            one word, the verdict in lower case. This is what
-#                            Home Assistant binary sensors and automations read
-#   <topic>/payload          the full JSON, for anything that wants detail
+#   <topic>/state            one JSON object with every value. This is what
+#                            Home Assistant sensors and automations read
+#   <topic>/verdict          one word, the verdict in lower case, for a script
 #   <topic>/event            the event name
+#   <topic>/payload          the full JSON payload, for anything that wants detail
+#   <topic>/availability     online
 #
 # With discovery on, each host appears in Home Assistant as one device with a
-# sensor per measurement, no YAML and no restart. Availability uses a last will,
-# so a laptop that stops reporting goes unavailable rather than sitting at its
-# last value looking healthy, which is the failure mode that matters.
+# sensor per measurement, no YAML and no restart. Availability is not a dead
+# machine detector: mosquitto_pub disconnects cleanly, so the last will never
+# fires. Watch for missing updates instead, see docs/HOMEASSISTANT.md.
 set -uo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/../lib/common.sh"
 
@@ -57,6 +63,10 @@ topic=${WATTPULSE_MQTT_TOPIC:-wattpulse/$(wp_topic_segment "${host:-unknown}")}
 retain=${WATTPULSE_MQTT_RETAIN:-1}
 discover=${WATTPULSE_MQTT_DISCOVER:-1}
 disc_prefix=${WATTPULSE_MQTT_PREFIX:-homeassistant}
+expire=""
+if [[ ${WATTPULSE_MQTT_EXPIRE_AFTER:-} =~ ^[0-9]+$ ]] && (( WATTPULSE_MQTT_EXPIRE_AFTER > 0 )); then
+    expire=",\"expire_after\":$WATTPULSE_MQTT_EXPIRE_AFTER"
+fi
 
 args=(-h "$WATTPULSE_MQTT_HOST" -p "$port" -q 1)
 [[ -n ${WATTPULSE_MQTT_USER:-} ]] && args+=(-u "$WATTPULSE_MQTT_USER" -P "${WATTPULSE_MQTT_PASS:-}")
@@ -140,13 +150,18 @@ publish_discovery() {
     state_json+=",\"state\":\"$(wp_json_escape "$state")\""
 
     # binary sensor value for problems, the thing automations trigger on
-    local problem=true
-    [[ $verdict == HEALTHY ]] && problem=false
-    state_json+=",\"state_problem\":$problem"
+    # A string, because a JSON boolean is rendered by a template as True, which
+    # is not the payload_on a binary sensor was told to expect, and the sensor
+    # would then never leave unknown.
+    # Only a verdict of a fault is a problem. UNKNOWN is what a session reports
+    # before its first sample, and must not raise one.
+    local problem=OFF
+    [[ $verdict == BROWNOUT || $verdict == INTERMITTENT ]] && problem=ON
+    state_json+=",\"state_problem\":\"$problem\""
     state_json+='}'
 
-    ha_sensor() { # ha_sensor <suffix> <name> <unit> <icon> <state_class> [requires]
-        local suffix=$1 name=$2 unit=$3 icon=$4 sclass=$5 requires=${6:-}
+    ha_sensor() { # ha_sensor <suffix> <name> <unit> <icon> <state_class> [requires] [device_class]
+        local suffix=$1 name=$2 unit=$3 icon=$4 sclass=$5 requires=${6:-} dclass=${7:-}
         # An entity whose value never arrives is an entity that sits at unknown
         # forever, so a value we know can be absent is not published at all.
         if [[ -n $requires ]]; then
@@ -156,36 +171,38 @@ publish_discovery() {
         local cfg="\"name\":\"$name\",\"unique_id\":\"${dev_id}_${suffix}\""
         cfg+=",\"state_topic\":\"$topic/state\""
         cfg+=",\"value_template\":\"{{ value_json.state_${suffix} }}\""
+        cfg+="$expire"
         cfg+=",\"availability_topic\":\"$topic/availability\""
         cfg+=",\"payload_available\":\"online\",\"payload_not_available\":\"offline\""
         cfg+=",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\",\"sw_version\":\"$(wp_field "$payload" version)\"}"
         [[ -n $unit ]] && cfg+=",\"unit_of_measurement\":\"$unit\""
         [[ -n $icon ]] && cfg+=",\"icon\":\"$icon\""
         [[ -n $sclass ]] && cfg+=",\"state_class\":\"$sclass\""
+        [[ -n $dclass ]] && cfg+=",\"device_class\":\"$dclass\""
         pub "$disc_prefix/sensor/${base}_${suffix}/config" "{$cfg}"
     }
 
-    ha_sensor voltage    "Supply voltage"    "V"    "mdi:flash"        measurement
+    ha_sensor voltage    "Supply voltage"    "V"    "mdi:flash"        measurement "" voltage
     ha_sensor sag        "Sag"               "%"    "mdi:chart-bell-curve" measurement
     ha_sensor sag_loaded "Sag under load"    "%"    "mdi:weight"       measurement
     ha_sensor health     "Battery capacity"  "%"    "mdi:battery"      measurement
     ha_sensor cycles     "Charge cycles"     ""     "mdi:battery-sync"  measurement
-    ha_sensor power      "Power draw"        "W"    "mdi:flash-outline" measurement
-    ha_sensor charge     "Charge"            "%"    "mdi:battery-charging" measurement
+    ha_sensor power      "Power draw"        "W"    "mdi:flash-outline" measurement "" power
+    ha_sensor charge     "Charge"            "%"    "mdi:battery-charging" measurement "" battery
     ha_sensor events     "Power events"      ""     "mdi:alert"        measurement
     ha_sensor adapter    "Adapter rating"    "W"    "mdi:power-plug"   measurement adapter_w
 
     # binary sensor: the one an automation watches
     pub "$disc_prefix/binary_sensor/${base}_problem/config" \
-        "{\"name\":\"Power problem\",\"unique_id\":\"${dev_id}_problem\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_problem }}\",\"payload_on\":\"true\",\"payload_off\":\"false\",\"device_class\":\"problem\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+        "{\"name\":\"Power problem\",\"unique_id\":\"${dev_id}_problem\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_problem }}\",\"payload_on\":\"ON\",\"payload_off\":\"OFF\",\"device_class\":\"problem\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"$expire,\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
 
     # enum sensor: the verdict, so Home Assistant shows which fault it is
     pub "$disc_prefix/sensor/${base}_verdict/config" \
-        "{\"name\":\"Verdict\",\"unique_id\":\"${dev_id}_verdict\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state }}\",\"options\":[\"healthy\",\"brownout\",\"intermittent\",\"unknown\"],\"icon\":\"mdi:stethoscope\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+        "{\"name\":\"Verdict\",\"unique_id\":\"${dev_id}_verdict\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state }}\",\"device_class\":\"enum\",\"options\":[\"healthy\",\"brownout\",\"intermittent\",\"unknown\"],\"icon\":\"mdi:stethoscope\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"$expire,\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
 
     # last event, useful for automations that react to what changed
     pub "$disc_prefix/sensor/${base}_last_event/config" \
-        "{\"name\":\"Last event\",\"unique_id\":\"${dev_id}_last_event\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_reason }}\",\"icon\":\"mdi:message-alert\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\",\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
+        "{\"name\":\"Last event\",\"unique_id\":\"${dev_id}_last_event\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_reason }}\",\"icon\":\"mdi:message-alert\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"$expire,\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
 
     # The last will is what makes a dead machine show as unavailable rather than
     # frozen at its last healthy value. Registered once, retained.

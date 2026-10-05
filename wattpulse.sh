@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.10.0
+# VERSION: 4.10.1
 # DESCRIPTION: Linux power diagnostic: load-isolated voltage sag, battery wear and
 #              charge rate, throttle attribution, a verdict with a cause and an
 #              exit code, and sinks for Prometheus, InfluxDB, MQTT and more.
@@ -13,7 +13,7 @@
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.10.0"
+readonly WATTPULSE_VERSION="4.10.1"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Where the tool and its libraries live. A checkout keeps lib/ beside the script;

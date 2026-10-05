@@ -5,7 +5,7 @@ __        __    _   _   ____        _
   \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
    \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
 _____/\______/\/\_____/\_______/\/\/\___________/\_____
-  trust your budget power supply   v4.10.0
+  trust your budget power supply   v4.10.1
 ```
 
 WattPulse is a power diagnostic for Linux laptops, single board computers, desktops and UPS-backed
@@ -14,7 +14,7 @@ charge rate and the CPU's throttle state, and ends every session with a verdict 
 `INTERMITTENT` or `BROWNOUT`), a cause, and an exit code a monitoring check can act on. It is pure bash
 with no `bc`, and it reports to InfluxDB, Prometheus, Home Assistant, MQTT, ntfy, Slack, Discord and more.
 
-Current version: **v4.10.0**
+Current version: **v4.10.1**
 
 ## Historical origins
 
@@ -125,9 +125,8 @@ read and gives it somewhere to report:
   diagnosed, publishes how many workers it asked for, reads an instantaneous runnable
   count because the one minute average barely moves during a thirty second test, and
   flags `load_contaminated` when the machine was already busy before the test began.
-- **Home Assistant discovery over MQTT**, no YAML, with availability through a
-  last will, so a dead laptop shows as unavailable rather than frozen at its last
-  healthy value.
+- **Home Assistant discovery over MQTT**, no YAML, one device per host. See
+  [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md) for use cases and automations.
 - **History and drift.** One row a day, and a report that says "this adapter is
   2.4% worse than it was a month ago", which is the only way to see a capacitor
   dying slowly.
@@ -260,7 +259,7 @@ The live dashboard on a healthy machine, redrawn every interval:
 
 ```
 ==========================================================================
-             _/\/\_/\_ WattPulse v4.10.0  DIAGNOSTIC DASHBOARD
+             _/\/\_/\_ WattPulse v4.10.1  DIAGNOSTIC DASHBOARD
   STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
 ==========================================================================
 SUPPLY:        BAT0 (sysfs)
@@ -437,7 +436,8 @@ Copy `wattpulse.conf.example` to `wattpulse.conf`, keep credentials there rather
 
 A minimal Grafana setup: run the Pushgateway sink, then graph `wattpulse_sag_loaded_pct`,
 `wattpulse_voltage_v` and `wattpulse_health_pct`. Full details on every sink, and how to write your own,
-are in [docs/PLUGINS.md](docs/PLUGINS.md).
+are in [docs/PLUGINS.md](docs/PLUGINS.md). Home Assistant has its own guide, with use cases and
+automations, in [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md).
 
 ### JSON fields
 

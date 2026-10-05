@@ -4,6 +4,39 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.10.1
+
+The Home Assistant integration, checked against Home Assistant's own documentation and source.
+
+### Fixed
+
+- **The Verdict sensor was never created.** Home Assistant rejects `options` on an MQTT
+  sensor unless `device_class` is `enum`, and skips the entity. It is now set.
+- **The Power problem sensor could not leave `unknown`.** A JSON `true` reaches the
+  template as `True`, which is not the `true` the sensor was told to expect, and the
+  comparison is exact. The state is now `ON` or `OFF`.
+- **Power problem was on at the start of every session**, because `UNKNOWN` counted as
+  not healthy. Only a `BROWNOUT` or `INTERMITTENT` verdict raises it now.
+- The power, voltage and charge sensors carry `device_class` `power`, `voltage` and
+  `battery`, which the energy dashboard needs.
+- The shipped Home Assistant files used entity ids Home Assistant does not generate;
+  discovered entities are prefixed with the device name. The blueprint used inputs
+  inside templates, which is not allowed, and a delay that dropped the recovery
+  trigger. The energy template nested a list and built a fake kWh figure from a maximum.
+  All three are rewritten.
+- The documentation said a stopped machine goes unavailable through the last will. It
+  does not: `mosquitto_pub` disconnects cleanly, so the will never fires.
+
+### Added
+
+- `WATTPULSE_MQTT_EXPIRE_AFTER`, which sets `expire_after` on every discovered entity so
+  Home Assistant marks them unavailable after that many seconds of silence. This is how a
+  machine that stopped reporting is noticed.
+- `docs/HOMEASSISTANT.md`: setup, the entities and their ids, and worked use cases for a
+  laptop server, a Raspberry Pi, a UPS, a dock, battery wear, a fleet and a silent machine.
+- Documentation brought in line with the code: the README, `--help`, the configuration
+  reference, the payload reference and the man page.
+
 ## 4.10.0
 
 Every sink tested for real, which found two that could not have worked.

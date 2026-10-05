@@ -1,53 +1,59 @@
 # WattPulse sensors for Home Assistant's energy dashboard.
 #
-# The energy dashboard wants cumulative state statistics, and WattPulse publishes
-# instantaneous power draw rather than an accumulating total. These templates give
-# it what it wants by taking the maximum wattage seen in a period, which is close
-# enough for the purpose: the dashboard is there to answer "how much does this
-# machine draw", not to bill accurately.
+# The energy dashboard has two kinds of source, and WattPulse's power draw fits only
+# one of them.
 #
-# Requires the mqtt sink, and these helpers.
+#   Current power ("now"):  device_class power, state_class measurement, in W.
+#       The "Power draw" sensor the mqtt sink discovers is already this. Choose it
+#       directly under Settings -> Dashboards -> Energy; nothing below is needed.
+#
+#   Energy (kWh):  device_class energy, state_class total or total_increasing.
+#       This must be a running total, so it has to be built by integrating power
+#       over time. Home Assistant's Integral helper does exactly that, and it is the
+#       right tool, because a template cannot keep a running total on its own.
+#
+# So the useful setup is a helper rather than a template. Add it in the UI
+# (Settings -> Devices & services -> Helpers -> Integral sensor), or in YAML:
+#
+#   sensor:
+#     - platform: integration
+#       source: sensor.wattpulse_myhost_power_draw
+#       name: WattPulse energy
+#       unit_prefix: k
+#       round: 3
+#       method: left
+#
+# It is approximate when WattPulse samples every minute and exact enough for the
+# question the dashboard answers, which is how much this machine draws. It is not for
+# billing.
+#
+# Replace `myhost` with the hostname, as described in wattpulse-card.yaml.
+#
+# What follows is the part a template can do: the figures worth watching on a
+# dashboard card rather than in the energy view.
 
 template:
   - sensor:
-      - name: "WattPulse peak draw"
-        unique_id: wattpulse_peak_draw
-        unit_of_measurement: "W"
-        device_class: power
-        state_class: measurement
-        state: >-
-          {{ states('sensor.wattpulse_host_power') | float(0) }}
-
-      - name: "WattPulse daily energy"
-        unique_id: wattpulse_daily_energy
-        unit_of_measurement: "kWh"
-        device_class: energy
-        state_class: total_increasing
-        # Wh over the period, from the peak of each hourly bucket.
-        state: >-
-          {{ expand('sensor.wattpulse_host_power') | map(attribute='state')
-             | map('float', default=0) | max | default(0) | round(1) }}
-
       - name: "WattPulse worst sag"
         unique_id: wattpulse_worst_sag
         unit_of_measurement: "%"
+        state_class: measurement
         state: >-
-          {{ states('sensor.wattpulse_host_sag_loaded') | float(0) }}
+          {{ states('sensor.wattpulse_myhost_sag_under_load') | float(none) }}
+        availability: >-
+          {{ states('sensor.wattpulse_myhost_sag_under_load') not in ['unknown', 'unavailable'] }}
 
       # Health is the number to watch over a year, not an hour. Below 80 percent of
       # design is when a pack starts causing the sag an adapter gets blamed for.
-      - sensor:
-          - name: "WattPulse battery health"
-            unique_id: wattpulse_battery_health
-            unit_of_measurement: "%"
-            state_class: measurement
-            state: >-
-              {{ states('sensor.wattpulse_host_health') | float(0) }}
+      - name: "WattPulse battery health"
+        unique_id: wattpulse_battery_health
+        unit_of_measurement: "%"
+        state_class: measurement
+        state: >-
+          {{ states('sensor.wattpulse_myhost_battery_capacity') | float(none) }}
+        availability: >-
+          {{ states('sensor.wattpulse_myhost_battery_capacity') not in ['unknown', 'unavailable'] }}
 
-    # Add these two to the energy dashboard configuration:
-    #   Power:  WattPulse peak draw
-    #   Energy: WattPulse daily energy
-    #
-    # For a fleet, loop over the devices and substitute the host suffix in each
-    # entity id. WattPulse's own report is better for the long term view:
-    #   wattpulse --report-history --days 90
+# For a fleet, repeat the entries with each host's id. The long term view is better
+# from WattPulse itself:
+#   wattpulse --report-history --days 90

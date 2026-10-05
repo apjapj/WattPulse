@@ -238,18 +238,20 @@ Topics:
 <topic>/state         one JSON object with every value, retained
 <topic>/verdict       one word, the verdict, for a shell script or ESPHome
 <topic>/event         the event name
-<topic>/payload       the full payload
-<topic>/availability  online, with a last will of offline
+<topic>/payload       the full payload, as one line of JSON
+<topic>/availability  online
 ```
 
-Availability is the part that matters. A machine that stops running WattPulse
-publishes its last will and goes **unavailable**, instead of sitting at its last
-healthy value. A frozen sensor reads as healthy, which is the failure mode that
-matters when you are relying on it to catch a failing adapter.
+Availability does not detect a stopped machine. The sink registers an `offline`
+last will, but `mosquitto_pub` disconnects cleanly after each message, and a will is
+only delivered on an unclean disconnect, so a machine that stops reporting keeps
+its last value and stays `online`. A frozen sensor reads as healthy, which is the
+failure mode that matters, so watch for missing updates instead. How is in
+[HOMEASSISTANT.md](HOMEASSISTANT.md#a-machine-that-stopped-reporting).
 
-Ready made Home Assistant content is in [homeassistant/](homeassistant/): a Lovelace
-card, an automation blueprint that notifies when the verdict turns to brownout,
-and a template for the energy dashboard.
+Use cases, setup, automations and the ready made Home Assistant content (a Lovelace
+card, a notification blueprint and an energy dashboard template) are in
+[HOMEASSISTANT.md](HOMEASSISTANT.md).
 
 ## Verifying a sink
 
