@@ -4,6 +4,41 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.7.0
+
+The load behind a sag figure, which is the one measurement that was quietly wrong.
+
+### Changed
+
+- **The load test no longer takes every core.** It used `stress-ng --cpu $(nproc)`,
+  which competes with whatever the machine was already doing, so the sag figure became
+  a measurement of the test as much as of the supply. One core is now left free on
+  anything with more than one, and `WATTPULSE_LOAD_CPUS` overrides it, including to
+  use every core on purpose. The dashboard and summary say how many were used and how
+  many were left alone.
+- **The load average is no longer reported on its own.** It is the machine's figure,
+  so a build running during the test was indistinguishable from the test working. New
+  fields: `load_cpus`, `load_cpus_total`, `load_cpus_reserved`, `load_running_max`,
+  `load_avg_before` and `load_contaminated`, with metrics
+  `wattpulse_load_cpus`, `wattpulse_load_cpus_total`, `wattpulse_load_running_max` and
+  `wattpulse_load_contaminated`.
+
+### Added
+
+- **An instantaneous load reading.** The one minute average takes about a minute to
+  respond, so a thirty second test barely moves it and a saturated machine looks lightly
+  loaded. `load_running_max` reads the runnable count from `/proc/stat`, which has no lag.
+- **`load_contaminated`**, set when the machine was already busy before the test
+  started. Reported rather than treated as a fault, because the right response is to
+  repeat the measurement. The summary and `--explain` say the sag figure carries that
+  demand too, and `WattPulseLoadContaminated` fires as informational.
+
+### Fixed
+
+- A test helper read boolean `false` back as `null`, because jq's `//` treats false as
+  absent and substitutes the fallback. Every boolean assertion in the feature suite was
+  passing for the wrong reason.
+
 ## 4.6.0
 
 `--compare` can now say it does not know.

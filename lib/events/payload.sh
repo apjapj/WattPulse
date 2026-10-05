@@ -94,6 +94,16 @@ build_payload() {
     kv ripple_pct "$( [[ $RIPPLE_CV_BP -gt 0 ]] && bp_str "$RIPPLE_CV_BP" || printf 'null' )"
     kv load_avg "$( [[ $LOAD_AVG_TENTHS -gt 0 ]] && bp_str "$LOAD_AVG_TENTHS" || printf 'null' )"
     kv load_under_test "$( [[ $LOAD_SAMPLES -gt 0 ]] && bp_str "$(load_loaded_avg)" || printf 'null' )"
+    # What the test applied, as opposed to what the machine happened to be doing.
+    # Without these a sag figure cannot be judged: a load average of 12 on a
+    # sixteen core box means something entirely different when the test only asked
+    # for fifteen workers than when something else was already saturating it.
+    kv load_cpus "$LOAD_CPUS_APPLIED"
+    kv load_cpus_total "$LOAD_CPUS_TOTAL"
+    kv load_cpus_reserved "$LOAD_CPUS_RESERVED"
+    kv load_avg_before "$(bp_str "$LOAD_AVG_BEFORE_TENTHS")"
+    kv load_running_max "$LOAD_RUNNING_MAX"
+    kvb load_contaminated "$LOAD_CONTAMINATED"
     kvb load_sustained "$LOAD_SUSTAINED"
     kv sag_loaded_pct "$(sag_loaded_pct)"
     kv sag_idle_pct "$(sag_idle_pct)"

@@ -58,6 +58,13 @@ WATTPULSE_HEALTH_WARN_PCT=80
 # MacBook Pro, 8.5 for a MacBook Air, 5.0 for a Raspberry Pi on USB-C.
 #WATTPULSE_NOMINAL_V=12.6
 
+# --- Load measurement ------------------------------------------------------
+# How many workers the load test uses. 0 means leave a core free on a machine with
+# more than one, because a test that takes every core competes with whatever the
+# machine was already doing and the sag figure stops being about the supply. Set it
+# to the core count to use every core on purpose.
+#WATTPULSE_LOAD_CPUS=0
+
 # --- Journal event capture --------------------------------------------------
 # Words that select the kernel and firmware lines worth showing. It is a grep
 # extended regular expression.

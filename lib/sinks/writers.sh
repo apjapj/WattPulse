@@ -51,6 +51,17 @@ exposition_text() {
         put wattpulse_events_total "$EVENT_TOTAL"
         put wattpulse_samples_loaded "$SAMPLE_COUNT_LOAD"
         put wattpulse_load_avg "$(bp_str "$LOAD_AVG_TENTHS")"
+        # What the test asked for, next to what the machine was doing. A load
+        # average on its own cannot be read without them: the same number means
+        # different things depending on how much of it was ours.
+        put wattpulse_load_cpus "$LOAD_CPUS_APPLIED"
+        put wattpulse_load_cpus_total "$LOAD_CPUS_TOTAL"
+        put wattpulse_load_running_max "$LOAD_RUNNING_MAX"
+        if $LOAD_CONTAMINATED; then
+            put wattpulse_load_contaminated 1
+        else
+            put wattpulse_load_contaminated 0
+        fi
         # What the pack is doing, not just how full it is. A rate of zero against
         # a good adapter is a worn pack, and the rate is the only place that shows.
         # Written as if blocks rather than && chains: under errexit a false test

@@ -58,8 +58,14 @@ render_dashboard() {
     # dropped mid test is flattering, and saying so once is enough.
     local LOAD_NOTE=""
     if (( SAMPLE_COUNT_LOAD > 0 )); then
+        # What the test asked for, beside what the machine was doing. Without the
+        # first number the second cannot be read: a load average means something
+        # different when the test asked for fifteen workers than when something
+        # else was already saturating the box.
         LOAD_NOTE="   test $(bp_str "$(load_loaded_avg)") peak $(bp_str "$LOAD_PEAK_TENTHS")"
+        LOAD_NOTE="$LOAD_NOTE on ${LOAD_CPUS_APPLIED}/${LOAD_CPUS_TOTAL} cores"
         $LOAD_SUSTAINED || LOAD_NOTE="$LOAD_NOTE NOT SUSTAINED"
+        $LOAD_CONTAMINATED && LOAD_NOTE="$LOAD_NOTE OTHER WORK ALREADY RUNNING"
     fi
     now=$(date +%s)
     elapsed=$(( now - START_TIME ))

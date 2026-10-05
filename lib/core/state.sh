@@ -43,6 +43,10 @@ WATTPULSE_TAIL_LINES="${WATTPULSE_TAIL_LINES:-8}"
 WATTPULSE_FLOOR_HYSTERESIS="${WATTPULSE_FLOOR_HYSTERESIS:-2}"
 WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$HOME/.local/state/wattpulse/history.csv}"
 WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
+# How many workers the load test uses. 0 means leave a core free where the machine
+# has more than one, because a test that occupies every core competes with whatever
+# the machine was already doing and the sag figure stops being about the supply.
+WATTPULSE_LOAD_CPUS="${WATTPULSE_LOAD_CPUS:-0}"
 # Rail noise, as a percentage of the mean voltage. A supply whose capacitors are
 # drying out shows this long before it browns out.
 WATTPULSE_RIPPLE_WARN_PCT="${WATTPULSE_RIPPLE_WARN_PCT:-3.0}"

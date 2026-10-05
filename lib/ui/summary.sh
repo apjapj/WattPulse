@@ -62,9 +62,18 @@ print_summary() {
     printf '  %-16s %s   ripple %smV' "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")" "$(ripple_stddev_mv)"
     if (( SAMPLE_COUNT_LOAD > 0 )); then
         printf '   under test %s (peak %s)' "$(bp_str "$(load_loaded_avg)")" "$(bp_str "$LOAD_PEAK_TENTHS")"
+        printf '   on %s of %s cores' "$LOAD_CPUS_APPLIED" "$LOAD_CPUS_TOTAL"
+        printf ', %s left free' "$LOAD_CPUS_RESERVED"
+        printf ', %s runnable at peak' "$LOAD_RUNNING_MAX"
     fi
     printf '\n'
     $LOAD_SUSTAINED || printf '  %-16s load was not sustained, so the sag figure is optimistic\n' ""
+    if $LOAD_CONTAMINATED; then
+        printf '  %-16s the machine was already at %s before the test started, so the sag\n' \
+            "OTHER WORK:" "$(bp_str "$LOAD_AVG_BEFORE_TENTHS")"
+        printf '  %-16s figure carries that demand on the supply too. Repeat it on an idle\n' ""
+        printf '  %-16s machine before trusting it.\n' ""
+    fi
 
     printf '\n  %s\n' "$(dim "--- ANALYSIS ---")"
     case "$VERDICT" in

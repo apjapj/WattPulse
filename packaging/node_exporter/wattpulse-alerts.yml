@@ -114,6 +114,21 @@ groups:
             blaming either.
 
       # --- Clocks and throttling ---------------------------------------------
+      - alert: WattPulseLoadContaminated
+        # The machine was already busy before the load test started, so the sag
+        # figure includes work WattPulse did not apply. Not a fault in the supply:
+        # a statement about the measurement, which is why it is informational.
+        expr: wattpulse_load_contaminated == 1
+        for: 10m
+        labels:
+          severity: info
+        annotations:
+          summary: "Load measurement taken on a busy machine ({{ $labels.instance }})"
+          description: >-
+            The machine was already loaded before the load test began, so the sag
+            figure carries that demand on the supply as well as the test's. Repeat
+            the run on an idle machine before drawing a conclusion about the supply.
+
       - alert: WattPulseThrottledUnderLoad
         # The counter moved during the interval. This is the kernel admitting it,
         # and it is what makes a sag figure honest: a test that was throttled part

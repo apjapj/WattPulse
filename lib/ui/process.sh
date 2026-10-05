@@ -44,10 +44,20 @@ start_stress() {
         warn "stress-ng is not installed, load test skipped (apt install stress-ng)"
         return 1
     fi
-    stress-ng --cpu "$(nproc)" --timeout "${secs}s" --quiet &>/dev/null &
+    # What the machine was doing before this test, so that a reading can be judged
+    # against it afterwards. Taken here because this is the last moment before the
+    # test changes anything.
+    load_cpus_decide
+    LOAD_AVG_BEFORE_TENTHS=$(load_avg_tenths)
+    load_contamination_check
+    stress-ng --cpu "$LOAD_CPUS_APPLIED" --timeout "${secs}s" --quiet &>/dev/null &
     STRESS_PID=$!
     STRESS_DEADLINE=$(( $(date +%s) + secs ))
-    msg "stress-ng running for ${secs}s (pid $STRESS_PID)"
+    if (( LOAD_CPUS_RESERVED > 0 )); then
+        msg "stress-ng on $LOAD_CPUS_APPLIED of $LOAD_CPUS_TOTAL cores for ${secs}s, $LOAD_CPUS_RESERVED left free (pid $STRESS_PID)"
+    else
+        msg "stress-ng on all $LOAD_CPUS_TOTAL cores for ${secs}s (pid $STRESS_PID)"
+    fi
     return 0
 }
 

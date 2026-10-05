@@ -189,6 +189,10 @@ wp_metric_help() {
         wattpulse_health_pct)       printf 'Full charge measured against design capacity.' ;;
         wattpulse_cycles)           printf 'Charge cycles since new.' ;;
         wattpulse_load_avg)         printf 'One minute load average when the reading was taken.' ;;
+        wattpulse_load_cpus)        printf 'Worker threads the load test was asked to run.' ;;
+        wattpulse_load_cpus_total)  printf 'Cores the machine has.' ;;
+        wattpulse_load_running_max) printf 'Highest runnable process count seen while the load test ran. Instantaneous, unlike the one minute average.' ;;
+        wattpulse_load_contaminated) printf 'Whether the machine was already busy before the load test started, so the sag figure carries other work.' ;;
         wattpulse_samples_loaded)   printf 'Readings taken while the load test was running.' ;;
         wattpulse_events_total)     printf 'Kernel power and ACPI events captured since this process started.' ;;
         wattpulse_write_age_seconds) printf 'Seconds since this file was written. Zero because it is written now.' ;;
@@ -214,7 +218,9 @@ wp_metric_type() {
         wattpulse_*_v|wattpulse_*_pct|wattpulse_*_mv|wattpulse_*_w|\
         wattpulse_*_mhz|wattpulse_*_wh|wattpulse_*_hour|wattpulse_turbo_disabled|\
         wattpulse_minutes_to_full|wattpulse_charge_stalled|\
-        wattpulse_cycles|wattpulse_load_avg|wattpulse_samples_loaded|\
+        wattpulse_cycles|wattpulse_load_avg|wattpulse_load_cpus|\
+        wattpulse_load_cpus_total|wattpulse_load_running_max|\
+        wattpulse_load_contaminated|wattpulse_samples_loaded|\
         wattpulse_throttle_count|wattpulse_throttled_now|\
         wattpulse_write_age_seconds) printf 'gauge' ;;
         *) return 1 ;;
@@ -315,6 +321,11 @@ wp_exposition() {
         put wattpulse_cycles cycles
         put wattpulse_events_total events_total
         put wattpulse_samples_loaded samples_load
+        put wattpulse_load_cpus load_cpus
+        put wattpulse_load_cpus_total load_cpus_total
+        put wattpulse_load_running_max load_running_max
+        value=$(wp_field "$payload" load_contaminated)
+        if [[ $value == true ]]; then WPV[wattpulse_load_contaminated]=1; else WPV[wattpulse_load_contaminated]=0; fi
         put wattpulse_adapter_w adapter_w
         value=$(wp_field "$payload" ripple_mv)
         [[ $value =~ ^[0-9]+(\.[0-9]+)?$ ]] && WPV[wattpulse_ripple_mv]=$value

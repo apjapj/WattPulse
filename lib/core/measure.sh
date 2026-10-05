@@ -168,6 +168,12 @@ RIPPLE_WORST_MV=0
 LOAD_AVG_TENTHS=0
 LOAD_LOADED_TENTHS=0
 LOAD_PEAK_TENTHS=0
+LOAD_AVG_BEFORE_TENTHS=0
+LOAD_RUNNING_MAX=0
+LOAD_CPUS_TOTAL=0
+LOAD_CPUS_APPLIED=0
+LOAD_CPUS_RESERVED=0
+LOAD_CONTAMINATED=false
 LOAD_SAMPLES=0
 LOAD_SUSTAINED=true
 
@@ -326,6 +332,69 @@ capacity_lost_wh() {
     jdec "$CAPACITY_LOST_MWH" 1000 1
 }
 
+# ---------------------------------------------------------------------------
+# What the load test actually applied.
+#
+# The one minute load average is the wrong instrument for a test that runs for
+# thirty seconds: it takes about a minute to respond, so a short test barely moves
+# it and the reading looks like a light load when the machine was saturated. So the
+# instantaneous runnable count from /proc/stat is read as well, which has no lag,
+# and the load average is kept for the thing it is good at, which is showing what
+# the machine was already doing before the test started.
+# ---------------------------------------------------------------------------
+load_running_now() { # runnable processes right now, 0 when unavailable
+    local running=""
+    [[ -r /proc/stat ]] || return 0
+    running=$(awk '/^procs_running/ { print $2; exit }' /proc/stat 2>/dev/null)
+    [[ $running =~ ^[0-9]+$ ]] || return 0
+    printf '%s' "$running"
+}
+
+# load_cpus_decide: how many workers to run, and how many were left alone.
+load_cpus_decide() {
+    local total=1
+    if command -v nproc >/dev/null 2>&1; then
+        total=$(nproc 2>/dev/null)
+    elif [[ -r /proc/cpuinfo ]]; then
+        total=$(grep -c '^processor' /proc/cpuinfo 2>/dev/null)
+    fi
+    [[ $total =~ ^[0-9]+$ ]] && (( total > 0 )) || total=1
+    LOAD_CPUS_TOTAL=$total
+
+    local want=${WATTPULSE_LOAD_CPUS:-0}
+    [[ $want =~ ^[0-9]+$ ]] || want=0
+    if (( want == 0 )); then
+        # Leave a core free on anything with more than one. The machine is being
+        # diagnosed, not retired: it is very likely running the thing the owner is
+        # worried about, and a test that occupies every core makes the sag figure
+        # a measurement of the test as much as of the supply.
+        want=$(( total > 1 ? total - 1 : 1 ))
+    fi
+    (( want > total )) && want=$total
+    (( want < 1 )) && want=1
+    LOAD_CPUS_APPLIED=$want
+    LOAD_CPUS_RESERVED=$(( total - want ))
+    return 0
+}
+
+# Contamination: work that was already running when the test started. It is not a
+# fault and it does not invalidate the session, but it does mean the sag figure
+# carries somebody else's demand on the supply as well, and saying so is the
+# difference between a measurement and a guess.
+load_contamination_check() {
+    LOAD_CONTAMINATED=false
+    local before=$LOAD_AVG_BEFORE_TENTHS
+    (( before > 0 )) || return 0
+    # Judged against what the machine could absorb before the test: a third of the
+    # cores is where another workload starts to contend for the same power budget.
+    local room=$(( LOAD_CPUS_TOTAL / 3 ))
+    (( room < 1 )) && room=1
+    if (( before / 10 > room )); then
+        LOAD_CONTAMINATED=true
+    fi
+    return 0
+}
+
 record_load() {
     local tenths loaded=false
     tenths=$(load_avg_tenths)
@@ -335,6 +404,11 @@ record_load() {
     $loaded || return 0
     LOAD_SAMPLES=$(( LOAD_SAMPLES + 1 ))
     LOAD_LOADED_TENTHS=$(( LOAD_LOADED_TENTHS + tenths ))
+    local running
+    running=$(load_running_now)
+    if [[ $running =~ ^[0-9]+$ ]] && (( running > LOAD_RUNNING_MAX )); then
+        LOAD_RUNNING_MAX=$running
+    fi
     # A load test on a hot machine drops back. If the average load under the test
     # fell below half of the peak, the tail of the run was not really under load
     # and the sag figure is optimistic.

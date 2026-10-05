@@ -53,6 +53,7 @@ machine can read the command line of every other one. Give the file mode 0600.
 | `WATTPULSE_RIPPLE_WARN_PCT` | `3.0` | Rail noise, as a percentage of the mean voltage, treated as a fault |
 | `WATTPULSE_RIPPLE_MIN_SAMPLES` | `4` | Readings needed before the noise rule can fire, so a single sample cannot judge it |
 | `WATTPULSE_HISTORY` | `~/.local/state/wattpulse/history.csv` | Where the health history is kept, written only with `--history` |
+| `WATTPULSE_LOAD_CPUS` | `0` (auto) | Worker threads the load test uses. 0 leaves one core free on a machine with more than one, because the box is being diagnosed and is probably running the thing you are worried about |
 
 `WATTPULSE_SAG_INFO_PCT` is reported to dashboards and included in the dashboard, but it does not
 change the verdict. The verdict uses `WATTPULSE_SAG_WARN_PCT` and the capacity and floor rules.
@@ -89,6 +90,37 @@ source in `--doctor`:
 
 Known nominal values: 12.6V for a 15 inch MacBook Pro, 11.9V for a 13 inch MacBook Pro, 8.5V for a
 MacBook Air, 5.0V for a Raspberry Pi on USB-C.
+
+## The load behind a sag figure
+
+A sag number is only as good as the load it was taken at, so the tool records what
+the test applied next to what the machine was doing. These are different things and
+conflating them is how a busy box gets mistaken for a bad supply.
+
+| Field | Meaning |
+| :--- | :--- |
+| `load_cpus` | Workers the load test was asked to run |
+| `load_cpus_total` | Cores the machine has |
+| `load_cpus_reserved` | Cores deliberately left alone |
+| `load_running_max` | Highest runnable process count seen during the test, from `/proc/stat` |
+| `load_avg_before` | The machine's one minute load average, read just before the test started |
+| `load_contaminated` | Whether the machine was already busy before the test began |
+
+Three deliberate choices:
+
+- **A core is left free by default.** A test that occupies every core competes with
+  the work the machine was already doing, and the sag figure becomes a measurement of
+  the test as much as of the supply. Set `WATTPULSE_LOAD_CPUS` to override, including
+  to use every core on purpose.
+- **The one minute average is not trusted alone.** It takes about a minute to respond,
+  so a thirty second test barely moves it. `load_running_max` has no lag, and the
+  average is kept for what it is good at: showing what the machine was doing before the
+  test started.
+- **Contamination is reported, not treated as a fault.** Work that was already running
+  does not invalidate the session, but the sag figure does carry that demand on the
+  supply. `load_contaminated` says so, the summary says so, and
+  `WattPulseLoadContaminated` fires. It is informational on purpose: the right response
+  is to repeat the measurement, not to go looking for a fault.
 
 ## Journal events
 

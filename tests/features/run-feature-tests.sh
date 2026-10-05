@@ -29,9 +29,12 @@ assert_missing() { if [[ $2 != *"$3"* ]]; then ok "$1"; else no "$1" "unexpected
 have() { command -v "$1" &>/dev/null; }
 
 json_get() {
-    if have jq; then jq -r --arg k "$2" '.[$k] // "null"' "$1"
+    # `//` in jq treats false as absent and substitutes the fallback, so a boolean
+    # false would read back as null. That is the opposite of what this helper is
+    # for, and it hid a passing assertion. The type is tested instead.
+    if have jq; then jq -r --arg k "$2" 'if (.[$k] == null) then "null" else (.[$k] | tostring) end' "$1"
     elif have python3; then
-        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("null" if v is None else v)' "$1" "$2"
+        python3 -c 'import json,sys; d=json.load(open(sys.argv[1])); v=d.get(sys.argv[2]); print("null" if v is None else str(v).lower() if isinstance(v,bool) else v)' "$1" "$2"
     else
         tr ',' '\n' < "$1" | grep -m1 -F "\"$2\":" | sed -e 's/^[^:]*:[[:space:]]*//' -e 's/^"//' -e 's/"$//'
     fi
@@ -435,7 +438,67 @@ assert_eq "a deliberate turbo cap is named as such" "$(json_get "$WORK/thr4.json
 assert_eq "the cap itself is published" "$(json_get "$WORK/thr4.json" cpufreq_cpu_turbo_disabled)" "1"
 rm -rf "$WORK/tf/cpu/intel_pstate"
 
+printf '\n\033[1mload: what the test applied, beside what the machine was doing\033[0m\n'
+
+# A sag figure is only as good as the load behind it. The tool used to take every
+# core and report the machine's one minute average, so a busy box looked like a
+# loaded one and there was no way to tell the two apart from the output.
+mkdir -p "$WORK/loadbin"
+cat > "$WORK/loadbin/stress-ng" <<'FAKELOAD'
+#!/usr/bin/env bash
+# Stands in for stress-ng. Records the whole command line, because the worker count
+# it is actually asked for is the number that has to be right.
+printf '%s\n' "$*" > "$WATTPULSE_FAKE_LOAD_ARGS"
+exec /bin/sleep 300
+FAKELOAD
+chmod +x "$WORK/loadbin/stress-ng"
+
+rm -f "$WORK/loadargs"
+PATH="$WORK/loadbin:$PATH" \
+WATTPULSE_FAKE_LOAD_ARGS="$WORK/loadargs" \
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -s --stress-secs 8 -t 4 -i 1 --no-journal --jsonl "$WORK/load.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/load.jsonl")" > "$WORK/load.json"
+
+applied=$(json_get "$WORK/load.json" load_cpus)
+total=$(json_get "$WORK/load.json" load_cpus_total)
+reserved=$(json_get "$WORK/load.json" load_cpus_reserved)
+assert_eq "the machine core count is published" "$total" "$(nproc)"
+if (( total > 1 )); then
+    assert_eq "a core is left free by default" "$reserved" "1"
+    if (( applied < total )); then
+        ok "the load test does not take every core ($applied of $total)"
+    else
+        no "the load test does not take every core" "took $applied of $total"
+    fi
+else
+    ok "a single core machine uses that core"
+fi
+# The argument stress-ng was actually given is the number that matters.
+# Parsed rather than assumed positionally: what matters is the --cpu value that
+# reaches stress-ng, not which argument word it happens to land in.
+asked=$(sed -n 's/.*--cpu \([0-9]*\).*/\1/p' "$WORK/loadargs" 2>/dev/null)
+assert_eq "stress-ng is asked for the decided core count" "$asked" "$applied"
+assert_contains "the runnable peak is published" "$(cat "$WORK/load.json")" '"load_running_max"'
+assert_contains "the load before the test is published" "$(cat "$WORK/load.json")" '"load_avg_before"'
+assert_eq "an idle machine is not called contaminated" "$(json_get "$WORK/load.json" load_contaminated)" "false"
+
+# An explicit request is honoured, because on a big machine leaving more cores free
+# is sometimes the point.
+rm -f "$WORK/loadargs2"
+PATH="$WORK/loadbin:$PATH" \
+WATTPULSE_FAKE_LOAD_ARGS="$WORK/loadargs2" WATTPULSE_LOAD_CPUS=2 \
+WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
+WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
+    "$WP" -s --stress-secs 6 -t 3 -i 1 --no-journal --jsonl "$WORK/load2.jsonl" >/dev/null 2>&1
+printf '%s' "$(tail -1 "$WORK/load2.jsonl")" > "$WORK/load2.json"
+assert_eq "an explicit core count is honoured" "$(json_get "$WORK/load2.json" load_cpus)" "2"
+assert_eq "stress-ng was told to use it" \
+    "$(sed -n 's/.*--cpu \([0-9]*\).*/\1/p' "$WORK/loadargs2" 2>/dev/null)" "2"
+
 printf '\n\033[1mcharge: rate, time to full and the stall\033[0m\n'
+
 
 # A charging pack, so the rate has something to measure.
 rm -rf "$WORK/fixtures/charging"

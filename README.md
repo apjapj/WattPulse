@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.6.0**
+Current version: **v4.7.0**
 
 ## Historical origins
 
@@ -92,6 +92,12 @@ read and gives it somewhere to report:
   thermally throttled part way through applies less load at the end, so a rail that
   sagged early and recovered flatters itself. The load average is recorded with every
   reading, and the summary says when a load was not sustained.
+- **What the load test applied, beside what the machine was doing.** These are
+  different numbers and conflating them is how a busy box gets mistaken for a bad
+  supply. The test leaves a core free rather than saturating the machine being
+  diagnosed, publishes how many workers it asked for, reads an instantaneous runnable
+  count because the one minute average barely moves during a thirty second test, and
+  flags `load_contaminated` when the machine was already busy before the test began.
 - **Home Assistant discovery over MQTT**, no YAML, with availability through a
   last will, so a dead laptop shows as unavailable rather than frozen at its last
   healthy value.
