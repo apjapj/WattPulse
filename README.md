@@ -12,7 +12,7 @@ WattPulse is an intelligent, universal Linux power diagnostic utility. It bridge
 battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
 dashboards and alerting systems you already run.
 
-Current version: **v4.9.0**
+Current version: **v4.10.0**
 
 ## Historical origins
 
@@ -519,7 +519,7 @@ and the directory names are the concern:
 `plugins/` source, so its path is part of the contract with third party sinks and cannot move.
 
 ```bash
-make test          # ./tests/run-tests.sh, no hardware and no root needed
+make test          # every suite: core, readers, features, sinks, Prometheus
 make lint          # shellcheck over the tool, the sinks and the tests
 make check         # lint then test
 ./wattpulse.sh --selftest

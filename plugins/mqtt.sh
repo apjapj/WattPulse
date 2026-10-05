@@ -51,7 +51,9 @@ payload=${2:?payload path missing}
 event=${1:-unknown}
 port=${WATTPULSE_MQTT_PORT:-1883}
 host=$(wp_field "$payload" host)
-topic=${WATTPULSE_MQTT_TOPIC:-wattpulse/${host:-unknown}}
+# The host is part of the topic, so it has to survive being one: a slash in it
+# would add a level and a newline would end the topic outright.
+topic=${WATTPULSE_MQTT_TOPIC:-wattpulse/$(wp_topic_segment "${host:-unknown}")}
 retain=${WATTPULSE_MQTT_RETAIN:-1}
 discover=${WATTPULSE_MQTT_DISCOVER:-1}
 disc_prefix=${WATTPULSE_MQTT_PREFIX:-homeassistant}

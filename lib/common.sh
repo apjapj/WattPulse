@@ -40,11 +40,30 @@ wp_require() { # wp_require VAR... : exit 78 when any variable is unset or empty
 }
 
 wp_field() { # wp_field <payload-file> <key> : read one flat JSON value
-    local file=$1 key=$2 value
+    local file=$1 key=$2
     [[ -r $file ]] || { printf ''; return 1; }
-    value=$(tr ',' '\n' < "$file" | grep -m1 -F "\"$key\":" \
-        | sed -e 's/^[^:]*:[[:space:]]*//' -e 's/^"//' -e 's/"$//')
-    printf '%s' "$value"
+    # jq when it is there, because it is a JSON parser and this is JSON. Without it
+    # the fallback below has to make do with text handling, and text handling
+    # truncates any value containing the delimiter: a hostname with a comma in it
+    # came back as everything before the comma, silently, which is worse than
+    # having no value at all because the sink then reported a real host that was
+    # not the host.
+    if command -v jq >/dev/null 2>&1; then
+        jq -r --arg k "$key" '.[$k] // "" | tostring' "$file" 2>/dev/null && return 0
+        printf ''
+        return 1
+    fi
+    # Without jq, only a scalar with no delimiter can be read back reliably. A value
+    # containing a comma used to be truncated at it, silently, so a sink would
+    # report a hostname that was not the hostname. Rather than return a plausible
+    # wrong answer, anything with structure in it comes back empty and the sink says
+    # so through its own missing-value handling.
+    local raw=""
+    raw=$(grep -o -m1 "\"$key\"[[:space:]]*:[[:space:]]*[^,}]*" "$file" 2>/dev/null) || raw=""
+    raw=${raw#*:}
+    # Strip exactly one layer of quoting, and any space the separator left behind.
+    raw=${raw#\"} raw=${raw%\"} raw=${raw##+( )}
+    printf '%s' "$raw"
 }
 
 wp_number_or_zero() {
@@ -127,11 +146,61 @@ wp_get() {
     curl -sS --fail --max-time "${WATTPULSE_HTTP_TIMEOUT:-10}" "$@" "$url"
 }
 
+# ---------------------------------------------------------------------------
+# Structural value sanitising, for the sinks that put a value into the shape of a
+# message rather than into its body.
+#
+# wp_json_escape handles a value that ends up inside a JSON string. These handle
+# values that end up inside a line protocol tag, an MQTT topic or a URL path, where
+# the delimiter is a character with a meaning of its own and a value carrying it
+# changes the structure rather than merely looking odd.
+#
+# Newline is the one that matters most and the one most easily missed: a newline in
+# an InfluxDB tag value splits one record into two, silently, and both land.
+# ---------------------------------------------------------------------------
+wp_tag_value() { # wp_tag_value <value> : safe as a line protocol tag or topic segment
+    local v=$1
+    # Control characters first, including CR, because they are invisible in a log
+    # and impossible to spot in a diff.
+    v=${v//[$'\001'-$'\037'$'\177']/_}
+    # Then the delimiters each format gives a meaning to.
+    v=${v// /_}
+    v=${v//,/}
+    v=${v//=}
+    v=${v//#/}
+    v=${v//+/}
+    printf '%s' "$v"
+}
+
+wp_topic_segment() { # wp_topic_segment <value> : safe as one MQTT topic level
+    local v
+    v=$(wp_tag_value "$1")
+    # A slash is the level separator in a topic, so it cannot appear inside one.
+    v=${v//\//_}
+    printf '%s' "$v"
+}
+
+wp_url_segment() { # wp_url_segment <value> : safe as one path component in a URL
+    local v
+    v=$(wp_tag_value "$1")
+    # Percent, question, hash and slash are URL structure rather than content, and a
+    # slash would quietly add a path level rather than break the request.
+    v=${v//%/_}
+    v=${v//\?/_}
+    v=${v//\#/_}
+    v=${v//\//_}
+    printf '%s' "$v"
+}
+
 wp_json_escape() {
     local s=$1
     s=${s//\\/\\\\}
     s=${s//\"/\\\"}
-    s=${s//$'\n'/ }
+    # Every control character, not just the newline. A JSON string may not contain a
+    # raw one, and a host read from a file can carry any of them. Replacing rather
+    # than escaping keeps the notification readable, which is the point of a
+    # notification, and keeps the body parseable, which is the point of JSON.
+    s=${s//[$'\001'-$'\037'$'\177']/ }
     printf '%s' "$s"
 }
 

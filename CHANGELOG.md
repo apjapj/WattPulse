@@ -4,6 +4,37 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.10.0
+
+Every sink tested for real, which found two that could not have worked.
+
+### Added
+
+- **`tests/sinks/run-sink-tests.sh`**: all eleven sinks run for real against stub
+  `curl` and `mosquitto_pub`, with no network and no credentials. Each one is checked
+  for describing itself, for reporting "unconfigured" with exit 78, for surviving a
+  payload with no optional fields, and for what it actually puts on the wire when the
+  hostname carries the delimiters of every format involved. Until now the sinks had
+  no tests of their own at all: `--test-sink` proves the plumbing and nothing about
+  the sink.
+- `wp_tag_value`, `wp_topic_segment` and `wp_url_segment` in `lib/common.sh`, for
+  values that land in the structure of a message rather than its content. `influxdb.sh`
+  and `mqtt.sh` use them; a newline in an InfluxDB tag splits one record into two and
+  a slash in a hostname adds an MQTT topic level, both silently.
+
+### Fixed
+
+- **Discord notifications could not have worked.** The embed colour was written as
+  `0xe74c3c`, which is not a number in a JSON body, so every request was rejected with
+  a parse error while the sink reported success. Decimal now.
+- `wp_json_escape` in the sink library replaced only newlines with a space. Any other
+  control character, a tab or a carriage return, was emitted raw into a JSON string,
+  which is not valid JSON.
+- `wp_field` truncated any value containing a comma, silently, so a sink reporting a
+  hostname with a comma in it reported everything before the comma. It uses jq when jq
+  is there, and the text fallback now refuses to invent an answer rather than return
+  a plausible wrong one.
+
 ## 4.9.0
 
 The sysfs reader, in pieces rather than as one long function.

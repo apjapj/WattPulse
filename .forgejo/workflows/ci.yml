@@ -71,7 +71,8 @@ jobs:
           set -euo pipefail
           # shellcheck skips files it cannot classify, and a sink with no shebang would be one of
           # them, so every script is parsed explicitly as well.
-          for f in wattpulse.sh lib/*.sh lib/*/*.sh tests/run-tests.sh plugins/*.sh; do
+          for f in wattpulse.sh lib/*.sh lib/*/*.sh tests/run-tests.sh plugins/*.sh \
+                   tests/sinks/*.sh; do
             bash -n "$f"
             echo "parsed $f"
           done
@@ -121,6 +122,12 @@ jobs:
           tar -xzf "/tmp/$TARBALL" -C /tmp
           install -m 0755 "/tmp/node_exporter-${VERSION}.linux-${ARCH}/node_exporter" /usr/local/bin
           node_exporter --version
+
+      - name: Sink tests
+        # Every sink is run for real against stub curl and mosquitto_pub. No
+        # network and no credentials, but the sink's own formatting is exercised,
+        # which --test-sink does not do.
+        run: ./tests/sinks/run-sink-tests.sh
 
       - name: Prometheus exposition tests, against the real exporter
         run: |

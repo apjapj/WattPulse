@@ -43,8 +43,10 @@ epoch=$(wp_field "$payload" epoch)
 samples=$(wp_field "$payload" samples)
 [[ $epoch =~ ^[0-9]+$ ]] || epoch=$(date +%s)
 
-# Tag values may not contain a comma, an equals sign or a space.
-sanitise() { printf '%s' "${1//[ =,]/_}"; }
+# Tag values may not contain a comma, an equals sign, a space or a newline. The
+# last one splits a record in two and is the reason this is a shared helper rather
+# than three substitutions written here.
+sanitise() { wp_tag_value "$1"; }
 
 # Fields are accumulated in a variable rather than printed, so they end up in
 # the request body instead of on this sink's stdout.

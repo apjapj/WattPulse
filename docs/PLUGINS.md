@@ -118,6 +118,25 @@ touching the repository.
 
 Source `lib/common.sh` to get the common parts. It is a library, not a sink.
 
+### Values that change the shape of a message
+
+Three helpers, for the three places a value ends up in the *structure* of a message
+rather than in its content. `wp_json_escape` is for a JSON string body; these are
+for everything else, and using the wrong one is a silent corruption rather than a
+visible error:
+
+| Helper | For | Replaces |
+| :--- | :--- | :--- |
+| `wp_tag_value` | An InfluxDB line protocol tag | control characters, space, `,`, `=`, `#`, `+` |
+| `wp_topic_segment` | One level of an MQTT topic | the above, plus `/` |
+| `wp_url_segment` | One component of a URL path | the above, plus `%`, `?`, `#`, `/` |
+
+A newline is the case that matters most. In an InfluxDB tag value it splits one
+record into two, both of which are then written, and nothing reports a problem.
+`tests/sinks/run-sink-tests.sh` runs every sink against a payload whose hostname
+carries all of these and checks the result, which is why the helper exists rather
+than three substitutions written per sink.
+
 | Helper | Purpose |
 | :--- | :--- |
 | `wp_require VAR...` | Exit 78 naming every unset variable |

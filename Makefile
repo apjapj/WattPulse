@@ -28,7 +28,7 @@ SHELL_SOURCES := wattpulse.sh $(SHELL_LIB) tests/run-tests.sh
 SHELL_READERS := $(wildcard lib/readers/*.sh)
 SHELL_SINKS := $(wildcard plugins/*.sh)
 SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh) \
-               $(wildcard tests/prometheus/*.sh)
+               $(wildcard tests/prometheus/*.sh) $(wildcard tests/sinks/*.sh)
 
 .PHONY: help test lint check selftest doctor install uninstall install-units \
         install-config metrics

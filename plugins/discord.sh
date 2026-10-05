@@ -26,10 +26,13 @@ payload=${2:?payload path missing}
 event=${1:-unknown}
 verdict=$(wp_field "$payload" verdict)
 
-colour=0x2ecc71
+# Decimal, not hex. Discord's API takes an integer, and 0x2ecc71 in a JSON body is
+# not a number: the request is rejected with a parse error, so every Discord
+# notification failed and the sink reported success.
+colour=3066993
 case "$verdict" in
-    BROWNOUT) colour=0xe74c3c ;;
-    INTERMITTENT) colour=0xf39c12 ;;
+    BROWNOUT) colour=15158332 ;;
+    INTERMITTENT) colour=15965202 ;;
 esac
 
 body=$(printf '{"username":"%s","embeds":[{"title":"%s","description":"%s","color":%s}]}' \
