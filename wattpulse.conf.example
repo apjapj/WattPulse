@@ -1,4 +1,4 @@
-# WattPulse configuration, v4.0.0
+# WattPulse configuration
 #
 # Copy this file to one of the following locations, in search order:
 #   ./wattpulse.conf
@@ -57,6 +57,35 @@ WATTPULSE_HEALTH_WARN_PCT=80
 # rail. Leave empty to let the driver decide. Known values: 12.6 for a 15 inch
 # MacBook Pro, 8.5 for a MacBook Air, 5.0 for a Raspberry Pi on USB-C.
 #WATTPULSE_NOMINAL_V=12.6
+
+# Where the last charge reading is remembered, so a later --once can publish a
+# charge rate. Written only with --track-charge or --history. Empty turns it off.
+#WATTPULSE_CHARGE_STATE=~/.local/state/wattpulse/charge.state
+
+# How old that remembered reading may be, in seconds. Older is ignored, because a
+# rate measured across an unplug or a night is not a charge rate.
+#WATTPULSE_CHARGE_RATE_MAX_AGE=14400
+
+# --- Rail noise and alerting ------------------------------------------------
+# Rail noise, as a percentage of the mean voltage, treated as a fault, and the
+# readings needed before that rule can fire.
+#WATTPULSE_RIPPLE_WARN_PCT=3.0
+#WATTPULSE_RIPPLE_MIN_SAMPLES=4
+
+# Consecutive samples needed to change the floor state. The first sample of a
+# session always counts.
+#WATTPULSE_FLOOR_HYSTERESIS=2
+
+# Seconds before the same cause may alert again. Applied per cause.
+#WATTPULSE_ALERT_COOLDOWN=900
+
+# --- Readers and history ----------------------------------------------------
+# Force the reader order, for example "nut sysfs" to prefer a UPS over a laptop
+# battery. Empty means directory order.
+#WATTPULSE_READER_ORDER=
+
+# Where the health history is kept. Written only with --history.
+#WATTPULSE_HISTORY=~/.local/state/wattpulse/history.csv
 
 # --- Load measurement ------------------------------------------------------
 # How many workers the load test uses. 0 means leave a core free on a machine with

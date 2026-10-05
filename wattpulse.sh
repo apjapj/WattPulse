@@ -2,8 +2,9 @@
 
 # NAME: WattPulse
 # VERSION: 4.10.0
-# DESCRIPTION: Universal power diagnostic with load-isolated voltage sag analysis,
-#              fault verdict engine, and plugin sinks for external dashboards.
+# DESCRIPTION: Linux power diagnostic: load-isolated voltage sag, battery wear and
+#              charge rate, throttle attribution, a verdict with a cause and an
+#              exit code, and sinks for Prometheus, InfluxDB, MQTT and more.
 
 # shellcheck disable=SC2034
 # The modules are sourced in a loop, so shellcheck cannot follow them and cannot

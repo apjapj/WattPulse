@@ -28,12 +28,14 @@ sink --check                    exit 0 when configured, 78 when it is not
 | :--- | :--- |
 | `session_start` | Once, before the first sample |
 | `sample` | Every interval, but only if a sink subscribes to it |
-| `threshold_breach` | Voltage crossed below the critical floor |
+| `threshold_breach` | The voltage crossed the critical floor, or a verdict cause began: `sag`, `adapter_undersized`, `ripple`, `charge_stalled`, `pd_flapping` or `mains_unstable`. The cause is in `verdict_cause` and `last_event` |
 | `fault` | A power state change was logged with stable voltage |
-| `recovered` | Voltage came back above the critical floor |
+| `recovered` | The floor was regained, or the cause that alerted has cleared |
 | `session_end` | Once, during teardown, after the summary |
 
-Alerts (`threshold_breach`, `fault`, `recovered`) fire at most once per kind per session. `sample` is
+A `threshold_breach` is rate limited per cause by `WATTPULSE_ALERT_COOLDOWN` (900 seconds by default), so
+one fault never silences a different one. `capacity` does not alert: a worn pack is a purchase decision
+rather than an emergency. `sample` is
 opt-in because it is the only high frequency event, and a sink that wants it should usually be
 configurable: `--samples` style settings such as `WATTPULSE_NTFY_SAMPLES=1` are how the bundled sinks
 expose that choice.
@@ -67,11 +69,12 @@ version           WattPulse version
 verdict           HEALTHY | INTERMITTENT | BROWNOUT | UNKNOWN
 verdict_exit      0, 1, 2 or 3
 verdict_reason    one sentence of plain text
-verdict_cause     floor | capacity | sag | adapter_undersized |
-                  undervoltage_flag | mains_unstable | connection
+verdict_cause     floor | capacity | sag | ripple | adapter_undersized |
+                  charge_stalled | pd_flapping | undervoltage_flag |
+                  mains_unstable | connection
 duration_s        seconds since the session started
 supply            sysfs supply name, or the upower device
-source            sysfs | upower
+source            the reader that supplied the rail: sysfs | upower | nut | hwmon | ...
 state             discharging, charging, full, not charging, unknown
 on_ac             true | false
 voltage_v         latest reading
@@ -90,6 +93,26 @@ cycles            cycle count where published
 sag_pct           overall drop relative to the session maximum
 sag_loaded_pct    drop from the idle rail to the lowest under load reading
 sag_idle_pct      drop across idle samples only
+ripple_mv         standard deviation of the rail, millivolts
+ripple_pct        the same as a percentage of the mean voltage
+charge_rate_pct_hour  percent per hour; 0.0 is a measurement, null is "not yet known"
+minutes_to_full   minutes until full while charging, otherwise null
+charge_stalled    true when charging on mains under load and not moving
+charge_rate_cross_run  true when the rate was measured across two runs
+capacity_lost_wh  watt hours lost against design capacity
+capacity_cost     that loss priced at WATTPULSE_CAPACITY_COST_MILLI_PER_WH
+throttle_reason   why the clock is held down, or empty
+load_avg          the machine's one minute load average
+load_under_test   the load average during the test
+load_cpus         workers the load test ran
+load_cpus_total   cores the machine has
+load_cpus_reserved  cores deliberately left alone
+load_avg_before   load average read just before the test
+load_running_max  highest runnable count seen during the test
+load_contaminated true when the machine was already busy before the test
+load_sustained    true when the load held for the whole test
+floor_breach_since  when the floor breach began
+last_event        the cause label of the latest alert
 samples           total readings
 samples_idle      readings taken without a load test
 samples_load      readings taken while the load test ran
@@ -99,9 +122,10 @@ ev_*              counts per event category
 adapter_w         adapter rating in watts where the driver publishes it
 on_battery        true while a UPS is carrying the load
 reader context    every key the readers contributed, prefixed by reader name:
-                  sysfs_adapter_w, nut_ups_on_battery, nut_ups_runtime_s,
+                  nut_ups_on_battery, nut_ups_runtime_s,
                   vcgencmd_under_voltage_now, vcgencmd_throttle_reason_now,
-                  hwmon_rail_in0_uv, hwmon_rail_label and so on
+                  hwmon_rail_in0_uv, hwmon_rail_label,
+                  cpufreq_cpu_governor, cpufreq_cpu_ceiling_khz and so on
 ```
 
 ## Where sinks are searched

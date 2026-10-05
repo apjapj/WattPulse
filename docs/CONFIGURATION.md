@@ -38,6 +38,10 @@ machine can read the command line of every other one. Give the file mode 0600.
 | `WATTPULSE_TAIL_LINES` | `8` | Events kept on the dashboard, also capped by terminal height |
 | `WATTPULSE_READER_ORDER` | directory order | Force the reader order, for example `nut sysfs` |
 | `WATTPULSE_HWMON_ROOT` | `/sys/class/hwmon` | Where rails are discovered |
+| `WATTPULSE_CPUFREQ_ROOT` | `/sys/devices/system/cpu` | Where the cpufreq reader looks for clock ceilings and throttle counters |
+| `WATTPULSE_POWERCAP_ROOT` | `/sys/class/powercap` | Where the cpufreq reader looks for RAPL package power |
+| `WATTPULSE_UPS` | first UPS found | Name of the UPS the `nut` reader should query |
+| `WATTPULSE_READER_DIR` | `lib/readers` | Directory readers are loaded from. For testing a reader of your own |
 
 ## Thresholds
 
@@ -90,6 +94,11 @@ is ignored, because a rate between two packs is meaningless. A reading older tha
 was doing in between. And a rate measured across two runs never raises a stall, for the same
 reason: the payload reports `charge_rate_cross_run` so anything averaging these rates can
 tell which kind it is looking at.
+
+Two more settings belong to the same group:
+
+| Key | Default | Notes |
+| :--- | :--- | :--- |
 | `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | `350` | Price of a replacement watt hour, in thousandths, so the default is 0.35 per watt hour. Set it to 0 to stop putting a money figure on the wear |
 | `WATTPULSE_PD_FLAP_MAX` | `4` | Voltage renegotiations on a USB source before the link is called unstable |
 
@@ -163,8 +172,9 @@ journal as a single process and writes matching lines to `WATTPULSE_EVENT_LOG`, 
 the start of every session. Pass `--no-journal` to skip the journal entirely, for example on a machine
 where `sudo` is not available. Voltage analysis does not depend on the journal.
 
-Alerts are not rate limited by a setting: `threshold_breach`, `fault` and `recovered` each fire at most
-once per session, so a flapping cable cannot flood a notification channel.
+A `threshold_breach` is rate limited per cause by `WATTPULSE_ALERT_COOLDOWN` (900 seconds by default),
+so a flapping cable cannot flood a notification channel, and a second cause is never silenced by the
+first. See [What alerts, and what does not](#what-alerts-and-what-does-not).
 
 Lines are grouped into categories by content: `undervoltage`, `connection`, `throttling`, `thermal`,
 `acpi`, `battery`, `power` and `other`. The counts appear in the summary and in the payload as
@@ -266,8 +276,8 @@ not a terminal and the dashboard is enabled, each sample is written as one log l
 | Code | Meaning |
 | :--- | :--- |
 | 0 | Healthy |
-| 1 | Fault: brownout, critical floor breach, or degraded capacity |
-| 2 | Intermittent connection or handshake |
+| 1 | Fault: brownout, critical floor breach, degraded capacity, undersized adapter, stalled charge, rail noise, or unstable mains |
+| 2 | Intermittent connection or handshake, or a USB-C source that keeps renegotiating |
 | 3 | Usage error, invalid configuration, or no data captured |
 
 The code follows the verdict even after Ctrl-C. Note that this means a session interrupted by hand

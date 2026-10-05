@@ -279,6 +279,10 @@ watt hour. Set it to 0 to stop putting a money figure on capacity loss.
 Voltage renegotiations on a USB source before the link is reported as unstable.
 Default 4.
 .TP
+.B WATTPULSE_LOAD_CPUS
+Workers the load test uses. 0, the default, leaves one core free on a machine with
+more than one, so the test does not compete with what the machine was already doing.
+.TP
 .B WATTPULSE_INTERVAL
 Seconds between readings. Default 2.
 .PP

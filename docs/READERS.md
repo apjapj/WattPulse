@@ -55,7 +55,7 @@ reader sets for these fields is discarded.
 | `PS_ONLINE` | Mains or USB-C PD present, `"0"` or `"1"` |
 | `PS_SUPPLY_NAME` | What to call this rail in the dashboard |
 
-Use microvolts, microamps and milliwatts. Millivolts per hour is how hwmon
+Use microvolts, microamps and milliwatts. Millivolts is how hwmon
 publishes, and multiplying by 1000 is one of the two unit bugs this codebase has
 already had.
 

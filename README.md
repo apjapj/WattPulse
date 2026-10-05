@@ -5,12 +5,14 @@ __        __    _   _   ____        _
   \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
    \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
 _____/\______/\/\_____/\_______/\/\/\___________/\_____
-  trust your budget power supply   v4.0.0
+  trust your budget power supply   v4.10.0
 ```
 
-WattPulse is an intelligent, universal Linux power diagnostic utility. It bridges the gap between simple
-battery monitoring and professional electrical troubleshooting, and it now streams what it finds to the
-dashboards and alerting systems you already run.
+WattPulse is a power diagnostic for Linux laptops, single board computers, desktops and UPS-backed
+machines. It samples the supply, separates sag under load from sag at rest, reads the battery's wear,
+charge rate and the CPU's throttle state, and ends every session with a verdict (`HEALTHY`,
+`INTERMITTENT` or `BROWNOUT`), a cause, and an exit code a monitoring check can act on. It is pure bash
+with no `bc`, and it reports to InfluxDB, Prometheus, Home Assistant, MQTT, ntfy, Slack, Discord and more.
 
 Current version: **v4.10.0**
 
@@ -23,13 +25,33 @@ While these "bargain" adapters often work, they frequently exhibit erratic behav
 dimming, unexpected CPU throttling, or rhythmic power cycling. WattPulse provides the transparency needed
 to trust your budget gear and make sure your "cheap" supply is not a liability to your logic board.
 
-## What v4.3 adds
+## What changed since 4.3
+
+- **Verdict causes alert** (4.5). `sag`, `adapter_undersized`, `ripple`, `charge_stalled`,
+  `pd_flapping` and `mains_unstable` send a `threshold_breach` when they begin and `recovered` when they
+  clear, with a cooldown per cause so one fault cannot silence another. `capacity` deliberately does not
+  alert: a worn pack is a purchase decision, not a page.
+- **Four more alert rules, two more metrics and eight more Grafana panels** for the 4.3 measurements.
+- **The load test leaves a core free** (4.7). It no longer competes with whatever the machine was already
+  doing, and the payload reports `load_cpus`, `load_cpus_total`, `load_cpus_reserved`, `load_running_max`,
+  `load_avg_before` and `load_contaminated`. `WATTPULSE_LOAD_CPUS` overrides it.
+- **`--track-charge`** (4.8) lets `--once` publish a charge rate by remembering the last reading.
+- **`--compare` says when it does not know** (4.6): it shows the spread inside each group and reports "not
+  enough to tell" instead of a conclusion it has not earned.
+- **Every sink is tested for real** (4.10), which found a Discord sink that could never have worked, and
+  hostnames with delimiters in them are now escaped for InfluxDB tags, MQTT topics and URL paths.
+- **The library is arranged by concern** (4.4, 4.9): `lib/core`, `readers`, `events`, `sinks`, `ui`,
+  `cli`, `modes`, and the sysfs reader is seven named functions.
+
+The full history is in [CHANGELOG.md](CHANGELOG.md).
+
+## What 4.3 added
 
 v4.2 made the Prometheus output correct and the sag number trustworthy. v4.3
 answers the questions a sag number cannot: why the clocks moved, what the pack is
 doing, what the wear costs, and whether the dock makes a difference.
 
-- **Throttle attribution.** A new cpufreq and thermal reader reports the clock
+- **Throttle attribution.** A cpufreq and thermal reader reports the clock
   ceiling the scaling driver is allowing, the hardware ceiling above it, the
   governor, the energy performance preference, the firmware's own turbo switch,
   and the core and package throttle counters with a delta per interval. A sag
@@ -137,6 +159,9 @@ monitoring stack, and cleans up after itself on the way out.
 
 ## Diagnostic model
 
+The checks below run in a fixed order of severity, and the first that applies sets the verdict and its
+cause. They are summarised here; the full list of causes is under [Exit codes](#exit-codes).
+
 1. **Voltage sag.** The drop under load relative to the idle rail. Sag at or above
    `WATTPULSE_SAG_WARN_PCT` (15% by default) is a brownout: the adapter or the cells cannot hold their
    voltage under load.
@@ -147,12 +172,18 @@ monitoring stack, and cleans up after itself on the way out.
    points at the cells rather than the adapter.
 4. **Critical floor.** Voltage under the absolute floor of the rail is a fault regardless of percentage,
    which is what the Raspberry Pi under-voltage detector reports.
+5. **The charger and the pack.** An adapter that cannot keep up (still discharging on mains under load, or
+   drawing more than it is rated for), a pack that will not take a charge, and a USB-C source that keeps
+   renegotiating are each reported by name rather than as a generic brownout.
+6. **Rail noise.** Ripple above `WATTPULSE_RIPPLE_WARN_PCT` of the mean voltage, which is what a supply with
+   drying capacitors shows while its average still looks fine.
 
 ## Installation
 
 Prerequisites: `bash` 4.4 or newer. `bc` is no longer needed. Optional pieces are used when present:
 `upower` as a fallback reader, `stress-ng` for the load test, `curl` and `jq` for the sinks, `xset` and
-`gsettings` for idle dimming, `mosquitto_pub` for MQTT.
+`gsettings` for idle dimming, `mosquitto_pub` for MQTT, `upsc` or `apcaccess` for a UPS, and
+`vcgencmd` on a Raspberry Pi.
 
 Ubuntu, Linux Mint, Debian:
 
@@ -173,6 +204,9 @@ git clone https://github.com/apjapj/WattPulse.git
 cd WattPulse
 ./wattpulse.sh --doctor
 ```
+
+`make install` puts the tool, its libraries, the man page and the shell completion under `PREFIX` (default
+`/usr/local`), and `make install-units` adds the systemd units. `make help` lists every target.
 
 ## Usage
 
@@ -226,7 +260,7 @@ The live dashboard on a healthy machine, redrawn every interval:
 
 ```
 ==========================================================================
-             _/\/\_/\_ WattPulse v4.0.0  DIAGNOSTIC DASHBOARD
+             _/\/\_/\_ WattPulse v4.10.0  DIAGNOSTIC DASHBOARD
   STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
 ==========================================================================
 SUPPLY:        BAT0 (sysfs)
@@ -324,15 +358,16 @@ Watch which sinks are ready before you rely on them:
 | `--no-journal` | Do not follow the system journal |
 | `--no-dim` | Do not suspend OS idle dimming or blanking |
 | `--metrics FILE` | Write Prometheus text for the node_exporter textfile collector |
-| `--history` | Append one row a day to the health history |
+| `--history` | Append one row a day to the health history. Implies `--track-charge` |
+| `--track-charge` | Remember the last charge reading so a later `--once` can publish a charge rate |
 | `--no-history` | Never write history |
 | `--tag NAME` | Label this session's history row, for example `dock` or `undock` |
-| `--compare A,B` | Compare history medians between two labels |
-| `--list-tags` | List the labels present in the history, with their row counts |
 | `--report-history` | Print the history table, sparklines and drift |
-| `--days N` | Window for `--report-history` |
+| `--compare A,B` | With `--report-history`, compare history medians between two labels |
+| `--list-tags` | List the labels present in the history, with their row counts |
+| `--days N` | Window for `--report-history` and `--compare` (default 90) |
 | `--explain` | Plain English verdict with steps to take |
-| `--probe` | Hardware profile as JSON, for comparing a fleet |
+| `--probe` | Hardware profile as JSON, for comparing a fleet (same as `--doctor --json`) |
 | `--test-sink NAME` | Send a synthetic fault to one sink and report delivery |
 | `-l, --log-file` | Save a timestamped text log of the session |
 | `-o, --report FILE` | Write a JSON report at the end ("-" for stdout) |
@@ -343,7 +378,8 @@ Watch which sinks are ready before you rely on them:
 | `--plugin-dir DIR` | Extra directory searched for sinks |
 | `--no-plugins` | Ignore sinks from the config file and the environment |
 | `--list-plugins` | List sinks with their event subscriptions and readiness |
-| `--doctor` | Report hardware, tools, config and sink status |
+| `--doctor` | Report hardware, readers, tools, config and sink status |
+| `-j, --json` | With `--doctor`, print the report as JSON |
 | `--selftest` | Run internal arithmetic and parsing checks |
 
 ### Exit codes
@@ -351,8 +387,8 @@ Watch which sinks are ready before you rely on them:
 | Code | Meaning |
 | :--- | :--- |
 | 0 | Healthy, no fault detected |
-| 1 | Fault: brownout, critical floor breach, degraded capacity, undersized adapter, or unstable mains |
-| 2 | Intermittent connection or handshake, with stable voltage |
+| 1 | Fault: brownout, critical floor breach, degraded capacity, undersized adapter, stalled charge, rail noise, or unstable mains |
+| 2 | Intermittent connection or handshake, or a USB-C source that keeps renegotiating, with stable voltage |
 | 3 | Usage error, invalid configuration, or no data captured |
 
 The verdict carries a cause, which is what `--explain` and the `verdict_cause`
@@ -365,10 +401,13 @@ field report:
 | `capacity` | Cells worn against design capacity |
 | `floor` | Below the rail's own critical limit |
 | `ripple` | The rail is noisy while its average looks correct |
+| `charge_stalled` | On mains, charging, under load, and the charge state is not moving |
+| `pd_flapping` | A USB-C source renegotiated its voltage repeatedly with the rail otherwise steady |
 | `undervoltage_flag` | The firmware reports under-voltage, no rail to compare |
 | `mains_unstable` | A UPS is on battery, so the input is not holding |
 | `connection` | Power state changed with the voltage steady |
 
+Causes alert as well as set the exit code, except `capacity`, which is a purchase decision and not a page.
 The exit code reflects the verdict even when the session ends with Ctrl-C, so a scheduled check does not
 need to parse the summary.
 
@@ -408,13 +447,26 @@ Every sink, `--jsonl` line and `--report` file share one flat payload:
 schema, event, ts, epoch, host, version, verdict, verdict_exit, verdict_reason, verdict_cause,
 duration_s,
 supply, source, state, on_ac, voltage_v, voltage_min_v, voltage_max_v, voltage_nominal_v,
-voltage_floor_v, floor_breach, floor_breach_since, last_event, charge_pct, charge_min_pct, charge_max_pct, current_a, power_w,
-health_pct, cycles, sag_pct, sag_loaded_pct, sag_idle_pct, samples, samples_idle, samples_load,
-stressed, events_total, ev_undervoltage, ev_connection, ev_acpi, ev_throttling, ev_thermal,
+voltage_floor_v, floor_breach, floor_breach_since, last_event,
+charge_pct, charge_min_pct, charge_max_pct, current_a, power_w, health_pct, cycles,
+charge_rate_pct_hour, minutes_to_full, charge_stalled,
+capacity_lost_wh, capacity_cost, throttle_reason,
+sag_pct, ripple_mv, ripple_pct,
+load_avg, load_under_test, load_cpus, load_cpus_total, load_cpus_reserved, load_avg_before,
+load_running_max, load_contaminated, charge_rate_cross_run, load_sustained,
+sag_loaded_pct, sag_idle_pct,
+samples, samples_idle, samples_load, stressed,
+adapter_w, on_battery,
+events_total, ev_undervoltage, ev_connection, ev_acpi, ev_throttling, ev_thermal,
 ev_power, ev_battery, ev_other
 ```
 
-Events are `session_start`, `sample`, `threshold_breach`, `fault`, `recovered` and `session_end`.
+Readers add their own context keys between `stressed` and `adapter_w`, prefixed with the reader name, for
+example `cpufreq_cpu_governor`, `nut_ups_on_battery` or `vcgencmd_under_voltage_now`. Numbers are real JSON
+numbers and anything a machine cannot report is `null`.
+
+Events are `session_start`, `sample`, `threshold_breach`, `fault`, `recovered` and `session_end`. Each
+verdict cause that alerts sends its own `threshold_breach`, labelled with the cause.
 
 ## Configuration
 
@@ -433,6 +485,13 @@ Common keys, all documented with comments in [wattpulse.conf.example](wattpulse.
 | `WATTPULSE_FLOOR_RATIO` | 0.90 | Critical floor as a fraction of nominal |
 | `WATTPULSE_NOMINAL_V` | auto | Force the nominal voltage, in volts |
 | `WATTPULSE_HEALTH_WARN_PCT` | 80 | Capacity below this is a fault |
+| `WATTPULSE_RIPPLE_WARN_PCT` | 3.0 | Rail noise, as a percentage of the mean voltage, treated as a fault |
+| `WATTPULSE_LOAD_CPUS` | 0 (auto) | Workers the load test uses. 0 leaves one core free |
+| `WATTPULSE_CHARGE_STALL_SAMPLES` | 3 | Samples with the charge not moving before a stall is called |
+| `WATTPULSE_PD_FLAP_MAX` | 4 | USB-C renegotiations before the link is called unstable |
+| `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | 350 | Price of a replacement watt hour, in thousandths. 0 hides the money figure |
+| `WATTPULSE_ALERT_COOLDOWN` | 900 | Seconds before the same cause may alert again |
+| `WATTPULSE_READER_ORDER` | directory order | Force which reader is tried first, for example `nut sysfs` |
 | `WATTPULSE_JOURNAL_FILTER` | see example | Words that select kernel power events |
 | `WATTPULSE_PLUGINS` | empty | Sinks to enable |
 | `WATTPULSE_PLUGIN_TIMEOUT` | 5 | Seconds a sink may take before it is killed |
@@ -478,6 +537,7 @@ Linux. Attributes used, in order of preference:
 | Charge limit | `charge_control_end_threshold`, reported and never written |
 | Cycles | `cycle_count` |
 | Throttle flags | `vcgencmd get_throttled`, on a Raspberry Pi |
+| Clock ceiling, governor, turbo, throttle counters | cpufreq and thermal sysfs, plus RAPL package power. Context only |
 | UPS state | `upsc` or `apcaccess`: input voltage, load, runtime, on-battery |
 | Motherboard rails | hwmon `inN_input` with `inN_max` and `inN_crit` |
 
@@ -513,13 +573,13 @@ and the directory names are the concern:
 | `lib/sinks/` | Where a payload goes: plugin sinks, the node_exporter textfile, JSONL |
 | `lib/ui/` | The live dashboard, the session summary, child process lifecycle |
 | `lib/cli/` | Usage text and argument parsing |
-| `lib/modes/` | One file per thing the tool does instead of monitor: history, compare, explain, doctor, selftest, test-sink |
+| `lib/modes/` | One file per thing the tool does instead of monitor: history, compare, explain, doctor, selftest, test-sink, list-plugins |
 
 `lib/common.sh` stays at the top of `lib/` on purpose: it is also the helper library that sinks in
 `plugins/` source, so its path is part of the contract with third party sinks and cannot move.
 
 ```bash
-make test          # every suite: core, readers, features, sinks, Prometheus
+make test          # every suite: core, readers, features, every sink, Prometheus
 make lint          # shellcheck over the tool, the sinks and the tests
 make check         # lint then test
 ./wattpulse.sh --selftest
@@ -538,7 +598,8 @@ Two structural checks exist because they catch mistakes that otherwise pass sile
 end on a bare `&&` or `||` chain, because its return value then depends on which branch was taken, and
 no comment may sit inside a line continuation, because a comment after a trailing backslash comments out
 the rest of the command. The Prometheus suite checks that every metric named by the shipped alert rules
-and the dashboard is actually exported.
+and the dashboard is actually exported, and the sink suite runs all eleven sinks against stub `curl` and
+`mosquitto_pub` with no network.
 
 ## License
 
