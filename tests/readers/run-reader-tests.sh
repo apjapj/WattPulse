@@ -177,6 +177,92 @@ assert_eq "on battery is detected from OB" "$(json_get "$WORK/nut_ob.json" nut_u
 assert_eq "the low input voltage is read" "$(json_get "$WORK/nut_ob.json" voltage_v)" "189.000"
 if [[ $rc -eq 1 ]]; then ok "mains instability exits 1"; else no "mains instability exits 1" "got $rc"; fi
 
+printf '\033[1mthe sysfs reader, one concern at a time\033[0m\n'
+
+# The reader was one 178 line function because reading a supply genuinely is one
+# job. It is now seven, and this checks each piece on its own, which is the reason
+# for splitting it: a fault inside one part used to mean reading the whole thing.
+#
+# The pieces are called in a subshell that has sourced the tool's libraries, so the
+# functions under test are the ones the tool actually runs rather than a copy.
+read_part() { # read_part <function> [root] : run one reader piece, print key=value
+    (
+        set +u
+        # shellcheck disable=SC1090
+        source "$ROOT_DIR/lib/common.sh"
+        for m in core/state core/measure; do
+            # shellcheck disable=SC1090
+            source "$ROOT_DIR/lib/$m.sh"
+        done
+        for m in readers/_contract readers/10-sysfs; do
+            # shellcheck disable=SC1090
+            source "$ROOT_DIR/lib/$m.sh"
+        done
+        # shellcheck disable=SC2034
+        [[ -n ${2:-} ]] && WATTPULSE_SYSFS_ROOT=$2
+        case "$1" in
+            select)
+                ps_cache_uevents
+                sysfs_select_rail || exit 1
+                printf 'bat=%s\n' "$BAT_SUPPLY"
+                ;;
+            energy)
+                ps_cache_uevents
+                BAT_SUPPLY=BAT0
+                wp_ctx_reset sysfs
+                sysfs_read_energy
+                # Context is recorded per reader and merged by the framework, so a
+                # piece running on its own has to flush for the lookup to see it.
+                wp_ctx_flush
+                printf 'now=%s full=%s unit=%s health=%s ctx=%s\n' \
+                    "$PS_ENERGY_NOW_UWH" "$PS_ENERGY_FULL_UWH" "$PS_ENERGY_UNIT" \
+                    "$PS_HEALTH_PCT" "$(wp_ctx_get sysfs_energy_full_uwh)"
+                ;;
+            power)
+                ps_cache_uevents
+                BAT_SUPPLY=BAT0
+                # shellcheck disable=SC2034
+                PS_VOLT_UV=12600000
+                # shellcheck disable=SC2034
+                PS_CURRENT_UA=920000
+                sysfs_read_power
+                wp_ctx_reset sysfs
+                wp_ctx_flush
+                printf 'mw=%s\n' "${PS_POWER_MW:-unset}"
+                ;;
+            reneg)
+                ps_cache_uevents
+                BAT_SUPPLY=BAT0
+                # shellcheck disable=SC2034
+                PD_SUPPLY=USB0
+                sysfs_read_renegotiation
+                printf 'changes=%s\n' "$(wp_ctx_get sysfs_pd_voltage_changes)"
+                ;;
+        esac
+    )
+}
+
+out=$(read_part select "$FIXTURES/macbook/power_supply" 2>/dev/null)
+assert_eq "a rail is selected on its own" "$out" "bat=BAT0"
+
+out=$(read_part energy "$FIXTURES/macbook/power_supply" 2>/dev/null)
+case $out in
+    *now=51660000*full=61500000*unit=uWh*) ok "the charge state piece reads energy, full and the unit" ;;
+    *) no "the charge state piece reads energy, full and the unit" "got [$out]" ;;
+esac
+case $out in
+    *ctx=61500000*) ok "and publishes the reading as context" ;;
+    *) no "and publishes the reading as context" "got [$out]" ;;
+esac
+
+out=$(read_part power "$FIXTURES/macbook/power_supply" 2>/dev/null)
+mw=${out#mw=}
+if [[ $mw =~ ^[0-9]+$ ]] && (( mw > 0 )); then
+    ok "the power piece derives milliwatts on its own ($mw)"
+else
+    no "the power piece derives milliwatts on its own" "got [$out]"
+fi
+
 printf '\n%d passed, %d failed\n' "$PASS" "$FAIL"
 (( FAIL == 0 )) || exit 1
 exit 0

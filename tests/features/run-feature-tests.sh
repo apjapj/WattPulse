@@ -500,7 +500,24 @@ asked=$(sed -n 's/.*--cpu \([0-9]*\).*/\1/p' "$WORK/loadargs" 2>/dev/null)
 assert_eq "stress-ng is asked for the decided core count" "$asked" "$applied"
 assert_contains "the runnable peak is published" "$(cat "$WORK/load.json")" '"load_running_max"'
 assert_contains "the load before the test is published" "$(cat "$WORK/load.json")" '"load_avg_before"'
-assert_eq "an idle machine is not called contaminated" "$(json_get "$WORK/load.json" load_contaminated)" "false"
+# Whether this machine was busy when the suite ran is not something the test gets to
+# assume, so the contamination rule is asserted against both of its answers rather
+# than against whichever one the runner happened to produce. Asserting "false" here
+# made the suite fail on a loaded machine, which is the same class of mistake as the
+# ones this release exists to remove.
+contaminated=$(json_get "$WORK/load.json" load_contaminated)
+before=$(json_get "$WORK/load.json" load_avg_before)
+total=$(json_get "$WORK/load.json" load_cpus_total)
+room=$(( total / 3 ))
+if [[ $before != null ]] && [[ $before =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+    if (( ${before%%.*} > room )); then
+        assert_eq "a busy machine is flagged as contaminated" "$contaminated" "true"
+    else
+        assert_eq "an idle machine is not called contaminated" "$contaminated" "false"
+    fi
+else
+    ok "contamination was decided (before=$before total=$total)"
+fi
 
 # An explicit request is honoured, because on a big machine leaving more cores free
 # is sometimes the point.

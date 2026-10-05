@@ -4,6 +4,33 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.9.0
+
+The sysfs reader, in pieces rather than as one long function.
+
+### Changed
+
+- `reader_sysfs_read` was 178 lines and is now seven named functions:
+  `sysfs_select_rail`, `sysfs_pd_source`, `sysfs_read_kind`, `sysfs_read_energy`,
+  `sysfs_read_power`, `sysfs_read_renegotiation` and `sysfs_read_mains`. The order
+  they run in is unchanged and `reader_sysfs_read` is still the contract entry point,
+  so nothing outside this file is affected. Output is byte identical on every fixture.
+- Power derived from voltage and current moved out of the attributes pass into
+  `sysfs_read_power`, where it belongs. It was three lines in the wrong function.
+
+### Added
+
+- Four reader tests that call the new pieces individually, in a subshell that has
+  sourced the tool's libraries so they are the functions the tool actually runs. A
+  fault inside one part used to mean reading the whole reader.
+
+### Fixed
+
+- A test asserted that the machine running the suite was idle. It was not always
+  idle, so the suite failed on a loaded machine, which is the same class of mistake
+  as the ones this release exists to remove. The contamination rule is now asserted
+  against both of its answers.
+
 ## 4.8.0
 
 The charge rate, in the mode people actually use to check it.

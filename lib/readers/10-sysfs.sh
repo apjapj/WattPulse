@@ -70,10 +70,28 @@ reader_sysfs_detect() {
 }
 
 reader_sysfs_read() {
-    local full design name type ac_present="" fallback="" primary_type=""
-
+    # Split into one function per concern. The order below is the order things
+    # depend on each other, and it has not changed: a rail is chosen, its
+    # attributes are read, the numbers derived from them are derived, and the
+    # context is recorded last. It was one 178 line function because reading a
+    # supply genuinely is one job, and reading it here means each part can be
+    # tested on its own.
+    local ac_present="" name
     ps_cache_uevents
+    sysfs_select_rail || return 1
+    sysfs_pd_source
+    sysfs_read_kind
+    sysfs_read_energy
+    sysfs_read_power
+    sysfs_read_renegotiation
+    sysfs_read_mains
+    return 0
+}
 
+# Choose which supply to measure: a battery if there is one, otherwise the first
+# supply that publishes a voltage.
+sysfs_select_rail() {
+    local name type fallback="" primary_type=""
     # Pick the rail to measure: a battery if there is one, otherwise the first
     # supply that publishes a voltage. That second case is a mains-only machine,
     # such as a Pi on USB-C, a desktop or a laptop with the battery removed, which
@@ -108,6 +126,13 @@ reader_sysfs_read() {
         BAT_SUPPLY=$fallback
         [[ -n $fallback ]] && SUPPLY_KIND="mains"
     fi
+    return 0
+}
+
+# A USB-C PD source alongside a battery: that is the dock or the charger, and it is
+# the rail that renegotiates.
+sysfs_pd_source() {
+    local name
     # A USB-C PD source alongside a battery: that is the dock or the charger, and
     # it is the rail that renegotiates.
     if [[ -n $BAT_SUPPLY && -z $PD_SUPPLY ]]; then
@@ -119,6 +144,11 @@ reader_sysfs_read() {
             esac
         done < <(list_supplies)
     fi
+    return 0
+}
+
+# The supply kind, then the plain attributes every report needs.
+sysfs_read_kind() {
     [[ -n $BAT_SUPPLY ]] || return 1
     if [[ $SUPPLY_KIND == mains ]]; then
         ps_get "$BAT_SUPPLY" type && SUPPLY_KIND=${PS_VAL,,}
@@ -132,7 +162,11 @@ reader_sysfs_read() {
     ps_get "$BAT_SUPPLY" current_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_CURRENT_UA=$PS_VAL
     ps_get "$BAT_SUPPLY" cycle_count && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_CYCLES=$PS_VAL
     ps_get "$BAT_SUPPLY" voltage_min && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_VOLT_FLOOR_UV=$PS_VAL
+    return 0
+}
 
+# Power, charge state, capacity against design, and a firmware charge limit.
+sysfs_read_energy() {
     # Some drivers publish power directly instead of voltage and current.
     if [[ -z $PS_CURRENT_UA || $PS_CURRENT_UA -eq 0 ]]; then
         ps_get "$BAT_SUPPLY" power_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_POWER_MW=$PS_VAL
@@ -194,10 +228,22 @@ reader_sysfs_read() {
         # microvolt times microamp is 1e-12 W, so milliwatts divide by 1e9.
         PS_POWER_MW=$(( PS_VOLT_UV * PS_CURRENT_UA / 1000000000 ))
     fi
+    return 0
+}
+
+# Power derived from voltage and current, and the adapter rating.
+sysfs_read_power() {
+    # Power, from voltage and current. Some drivers publish power_now directly
+    # instead, and that one is read in the attributes pass because it is only worth
+    # reading when there is no current to multiply by.
+    if [[ ${PS_VOLT_UV:-0} -gt 0 && ${PS_CURRENT_UA:-0} -gt 0 ]]; then
+        # microvolt times microamp is 1e-12 W, so milliwatts divide by 1e9.
+        PS_POWER_MW=$(( PS_VOLT_UV * PS_CURRENT_UA / 1000000000 ))
+    fi
 
     # Adapter rating, where the driver publishes it. current_max is frequently
-    # zero on a desktop brick, so this is only a hint and never a verdict on
-    # its own. Declared with a value: under `set -u` a bare `local x` leaves the
+    # zero on a desktop brick, so this is only a hint and never a verdict on its
+    # own. Declared with a value: under `set -u` a bare `local x` leaves the
     # variable unset rather than empty, so the first reference would abort.
     local vmax="" cmax=""
     ps_get "$BAT_SUPPLY" voltage_max && vmax=$PS_VAL
@@ -207,7 +253,14 @@ reader_sysfs_read() {
         wp_ctx adapter_w "$(( vmax * cmax / 1000000000000 ))"
         wp_ctx adapter_rating_source "sysfs:voltage_max*current_max"
     fi
+    return 0
+}
 
+# USB-C renegotiation: a dock that renegotiates every few minutes is a real and
+# confusing fault, because nothing drops out, the voltage simply keeps moving.
+# There is no uevent for the transition itself, so it is detected by watching the
+# negotiated rail, which is what the negotiation changes.
+sysfs_read_renegotiation() {
     # USB-C PD renegotiation. A dock that renegotiates every few minutes is a
     # real and confusing fault: nothing drops out, the voltage simply keeps
     # moving. There is no uevent for the transition itself, so the transition is
@@ -226,7 +279,12 @@ reader_sysfs_read() {
             wp_ctx pd_voltage_changes "$PD_CHANGES"
         fi
     fi
+    return 0
+}
 
+# Mains presence, and the two facts the adapter verdict needs.
+sysfs_read_mains() {
+    local name
     # Mains presence: any non-battery supply reporting online.
     while IFS= read -r name; do
         [[ -n $name && $name != "$BAT_SUPPLY" ]] || continue
@@ -246,6 +304,7 @@ reader_sysfs_read() {
     fi
 
     reader_sysfs_nominal || PS_NOMINAL_V_UV=0
+    return 0
     return 0
 }
 
