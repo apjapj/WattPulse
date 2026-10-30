@@ -181,6 +181,9 @@ WATTPULSE_READER_ORDER="nut sysfs" WATTPULSE_MQTT_SAMPLES=1 \
   ./wattpulse.sh --quiet -t 0 -i 30 --plugins mqtt
 ```
 
+To keep that running across reboots, put the same command in a systemd service. The shipped continuous
+unit and the trade-offs are described in [SERVICE.md](SERVICE.md).
+
 A delay inside an automation keeps it running, and the default `mode: single` ignores
 a new trigger while it does. That is what you want here, since a repeat of the same
 message should not start a second shutdown.

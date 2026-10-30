@@ -17,6 +17,13 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
   `WATTPULSE_UPTIMEKUMA_PING=0`; the first push of a fresh state carries no ping
   rather than an invented number.
 
+### Docs
+
+- The README now opens with a quick start, explains the verdicts and the vocabulary, and collects
+  realistic use cases. Background operation has its own guide in
+  [docs/SERVICE.md](docs/SERVICE.md), and the release-by-release notes moved to
+  [docs/HISTORY.md](docs/HISTORY.md).
+
 ### Fixed
 
 - **A loaded sag was reported when no load was ever applied.** `sag_loaded_pct` fell

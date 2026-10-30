@@ -267,39 +267,19 @@ that has never delivered is a sink that has never worked.
 
 ## Running it as a service
 
-WattPulse is a foreground tool and exits with a verdict, which suits a timer or a monitoring check.
-For a long lived push into a time series database:
+WattPulse is a foreground tool and exits with a verdict. For a long lived push into a time series
+database, or a periodic under-load check, use the shipped systemd units rather than writing one from
+scratch:
 
-```ini
-# /etc/systemd/system/wattpulse.service
-[Unit]
-Description=WattPulse power monitor
-After=multi-user.target
+- `wattpulse.service` samples continuously, writes JSONL and the Prometheus text file, and pushes to the
+  `influxdb` sink named on its command line.
+- `wattpulse-metrics.service` writes only the Prometheus text file, with no journal and no history.
+- `wattpulse-check.timer` runs the under-load diagnosis weekly, which is the only way to get a loaded
+  sag from a quiet background host.
 
-[Service]
-Type=simple
-ExecStart=/usr/local/bin/wattpulse.sh --quiet --jsonl /var/log/wattpulse.jsonl --plugins influxdb
-Environment=WATTPULSE_INTERVAL=5
-Restart=on-failure
-RestartSec=30
-NoNewPrivileges=true
+The full guide, including install commands, privileges, log rotation, a custom unit and failure modes,
+is in [SERVICE.md](SERVICE.md). The short version is in the
+[README](../README.md#running-it-in-the-background).
 
-[Install]
-WantedBy=multi-user.target
-```
-
-Keep credentials in `EnvironmentFile=/etc/wattpulse.conf` with mode 0600, not in the unit file, which
-is world readable.
-
-For a verdict that a monitoring system can act on, a timer is the better shape, because a brownout
-that happens while nobody is looking is exactly the case you want on a dashboard:
-
-```ini
-# /etc/systemd/system/wattpulse-check.service
-[Service]
-Type=oneshot
-ExecStart=/usr/local/bin/wattpulse.sh -s -t 120 --plugins healthchecks
-```
-
-The `healthchecks` sink pings `/start` at the beginning and the success or failure URL at the end, so
-the check fails when the supply browns out under load.
+Keep credentials in `/etc/wattpulse.conf` with mode 0600, which the units read through
+`WATTPULSE_CONFIG`, and not in the unit file, which is world readable.

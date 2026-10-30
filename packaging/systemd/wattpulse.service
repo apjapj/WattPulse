@@ -25,10 +25,9 @@ StateDirectory=wattpulse
 RuntimeDirectory=wattpulse
 WorkingDirectory=/var/lib/wattpulse
 
-# NoNewPrivileges would block the sudo for journalctl, so the privilege is
-# granted by a single polkit rule rather than by running the whole service as
-# root. This is the one thing to review before deploying: everything else here is
-# already minimal.
+# NoNewPrivileges would block the sudo for journalctl, so the journal privilege
+# is granted by a single sudo or polkit rule instead. The unit does not set
+# User=, so it runs as root; the sandbox below limits what that process reaches.
 NoNewPrivileges=false
 ProtectSystem=strict
 ProtectHome=read-only
