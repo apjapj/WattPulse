@@ -21,3 +21,5 @@ venv/
 # Local configuration and secrets, the example file is tracked
 wattpulse.conf
 /tmp/
+# Package build output
+dist/

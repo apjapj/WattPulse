@@ -380,6 +380,26 @@ The `mqtt` sink publishes Home Assistant discovery by default, so the device and
 without YAML. See [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md) and
 [docs/PLUGINS.md](docs/PLUGINS.md).
 
+## Packages
+
+`make package` builds a Debian package and an RPM from the checkout:
+
+```console
+make deb     # dist/wattpulse_<version>_all.deb  (dpkg-deb)
+make rpm     # dist/wattpulse-<version>-1.*.noarch.rpm  (rpmbuild)
+make package # both
+```
+
+Both install the tool under `/usr/bin`, the libraries and docs under `/usr/share`, the man page,
+the bash completion and the systemd units under `/etc/systemd/system`. **The units are installed
+but not enabled**, and neither package has a post-install script: nothing starts a service or
+touches the network. Dependencies are `bash`, `coreutils` and `awk` (`gawk` on RPM); `systemd`,
+`upower`, `jq` and `curl` are recommendations/suggestions, because the tool runs without them.
+
+WattPulse is internal: its `gatecheck.toml` declares `kind = "bash-cli"` and `intent = "internal"`,
+so GateCheck refuses every publishing channel while still allowing the dry-run checks. There is no
+package upload, repository publication or hosted-service step.
+
 ## Running it in the background
 
 WattPulse is a foreground program, not a self-daemonizing process: it does not fork, write a pid file or

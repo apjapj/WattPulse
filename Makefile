@@ -31,7 +31,7 @@ SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh) \
                $(wildcard tests/prometheus/*.sh) $(wildcard tests/sinks/*.sh)
 
 .PHONY: help test lint check selftest doctor install uninstall install-units \
-        install-config metrics web
+        install-config metrics web package deb rpm
 
 help:
 	@echo "make test          run every test suite (no hardware, no root)"
@@ -40,6 +40,7 @@ help:
 	@echo "make selftest      internal arithmetic and parser checks"
 	@echo "make doctor        report hardware, readers, tools and sinks on this machine"
 	@echo "make install       install to $(PREFIX), config left to you"
+	@echo "make package       build the .deb and .rpm under dist/"
 	@echo "make install-units install the systemd units and enable the check timer"
 	@echo "make install-config  print the paths of the files install would touch"
 	@echo "make metrics       write Prometheus text for node_exporter locally"
@@ -137,5 +138,15 @@ uninstall:
 	@echo "left in place on purpose:"
 	@echo "  $(SYSCONFDIR)/wattpulse.conf and ~/.local/state/wattpulse/history.csv"
 
+# Package dirs are build artefacts, never installed by make install.
+package: deb rpm
+
+deb:
+	OUT=$(CURDIR)/dist ./packaging/deb/build.sh
+
+rpm:
+	OUT=$(CURDIR)/dist ./packaging/rpm/build.sh
+
 clean:
 	rm -f wattpulse_*.log
+	rm -rf dist
