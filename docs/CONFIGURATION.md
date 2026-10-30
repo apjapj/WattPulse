@@ -129,6 +129,12 @@ A sag number is only as good as the load it was taken at, so the tool records wh
 the test applied next to what the machine was doing. These are different things and
 conflating them is how a busy box gets mistaken for a bad supply.
 
+Without a sample taken under load there is no loaded sag to report:
+`sag_loaded_pct` is `null` in the payload, the Prometheus metric is omitted, the
+displays say `n/a`, and the verdict does not judge sag at all. A load test takes one
+idle reading before the load starts, which is the rail the loaded figure is measured
+against.
+
 | Field | Meaning |
 | :--- | :--- |
 | `load_cpus` | Workers the load test was asked to run |
@@ -250,10 +256,11 @@ output is arranged to make it hard to misread:
   for, and a gap inside that range is weather.
 - **Fewer than three sessions in the thinnest group is reported as not enough to tell.** The
   spread is not measurable at that size either, so there would be nothing to compare against.
-- **Only loaded sessions are compared when any label has them.** `sag_loaded_pct` quietly
-  falls back to the overall sag when a session took no load test, which is the right thing
-  for a single reading and the wrong thing to average. The history file records how many
-  loaded samples each row came from, so rows without one are left out.
+- **Only loaded sessions are compared when any label has them.** The history column
+  carries the overall sag when a session took no load test, so the comparison reads
+  the recorded `samples_load` and leaves those rows out. The live payload does the
+  opposite and publishes `sag_loaded_pct` as null, because nothing there checks
+  `samples_load` before using it.
 - **If only some labels recorded a load test, no comparison is made.** One group measured
   under load and the other at idle are not two points on one scale.
 - **When no label recorded a load test at all**, the comparison still runs on overall sag and

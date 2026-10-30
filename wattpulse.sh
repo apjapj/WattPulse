@@ -306,6 +306,10 @@ main() {
         if $RUN_STRESS; then
             local stress_secs=$STRESS_SECS
             (( RUN_DURATION > 0 && STRESS_SECS > RUN_DURATION )) && stress_secs=$RUN_DURATION
+            # The idle rail the loaded sag is measured against. Taken before the
+            # load starts, because a sample taken after it is a loaded sample and
+            # there would be no baseline left to subtract from it.
+            read_power >/dev/null 2>&1 && record_sample
             start_stress "$stress_secs" || true
         fi
     fi

@@ -668,17 +668,18 @@ sag_total_pct() {
     bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")"
 }
 
+# Loaded sag is a measurement or nothing. Without a sample taken under load
+# there is no idle-to-loaded drop to report, and the overall drop is a different
+# quantity: on a discharging pack it grows as the charge falls, and calling that
+# a loaded sag both mislabels it and fires an under-load threshold on it. The
+# callers print n/a or null; the verdict does not judge sag at all.
 sag_loaded_pct() {
-    # Falls back to the overall drop until a load sample exists.
-    if (( LOAD_MIN_V_UV <= 0 || IDLE_MAX_V_UV <= 0 )); then
-        sag_total_pct
-        return
-    fi
+    (( SAMPLE_COUNT_LOAD > 0 && IDLE_MAX_V_UV > 0 && LOAD_MIN_V_UV > 0 )) || return 0
     bp_str "$(sag_bp "$IDLE_MAX_V_UV" "$LOAD_MIN_V_UV")"
 }
 
 sag_idle_pct() {
-    if (( IDLE_MAX_V_UV <= 0 || IDLE_MIN_V_UV <= 0 )); then printf '0.00'; return; fi
+    (( IDLE_MAX_V_UV > 0 && IDLE_MIN_V_UV > 0 )) || return 0
     bp_str "$(sag_bp "$IDLE_MAX_V_UV" "$IDLE_MIN_V_UV")"
 }
 
@@ -760,7 +761,7 @@ compute_verdict() {
         VERDICT_CAUSE="ripple"
         VERDICT_EXIT=$EXIT_FAULT
         VERDICT_REASON="rail noise is $(bp_str "$RIPPLE_CV_BP") basis points of the mean voltage"
-    elif bp_ge "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"; then
+    elif [[ -n $sag_loaded ]] && bp_ge "$sag_loaded" "$WATTPULSE_SAG_WARN_PCT"; then
         VERDICT="BROWNOUT"
         VERDICT_CAUSE="sag"
         VERDICT_EXIT=$EXIT_FAULT

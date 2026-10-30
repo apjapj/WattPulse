@@ -47,9 +47,12 @@ event_view_limit() {
 
 STATUS_LINE=""
 sample_line() {
-    printf '%s host=%s sample volt=%s charge=%s sag_total=%s%% sag_loaded=%s%% state=%s verdict=%s events=%s' \
+    local sag_loaded
+    sag_loaded=$(sag_loaded_pct)
+    sag_loaded=${sag_loaded:+$sag_loaded%}
+    printf '%s host=%s sample volt=%s charge=%s sag_total=%s%% sag_loaded=%s state=%s verdict=%s events=%s' \
         "$(now_iso)" "$(hostname_s)" "$(vformat "$LAST_VOLT_UV")" "$(charge_pct_str)" \
-        "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")" "$(sag_loaded_pct)" \
+        "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")" "${sag_loaded:-n/a}" \
         "${PS_STATE:-unknown}" "$VERDICT" "$EVENT_TOTAL"
 }
 render_dashboard() {
@@ -122,7 +125,10 @@ render_dashboard() {
             (( PS_HEALTH_PCT < $(pct_bp "$WATTPULSE_HEALTH_WARN_PCT") )) && hcolor=$C_YELLOW
             row "$(kv_line "HEALTH:" "${hcolor}$(bp_str "$PS_HEALTH_PCT")% of design${C_RESET}${PS_CYCLES:+   cycles $PS_CYCLES}")"
         fi
-        row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle $(sag_idle_pct)%   under load $(sag_loaded_pct)%")"
+        local sag_loaded sag_idle
+        sag_loaded=$(sag_loaded_pct); sag_loaded=${sag_loaded:+$sag_loaded%}
+        sag_idle=$(sag_idle_pct); sag_idle=${sag_idle:+$sag_idle%}
+        row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle ${sag_idle:-n/a}   under load ${sag_loaded:-n/a}")"
         row "$(kv_line "LOAD:" "$(tenths_str "$LOAD_AVG_TENTHS")   ripple $(ripple_stddev_mv)mV$LOAD_NOTE")"
         local charge_note=""
         # The rate is only worth printing once there are two readings to compare.

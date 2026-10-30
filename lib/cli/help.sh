@@ -84,7 +84,8 @@ VOLTAGE "FLOOR" REFERENCE:
 DIAGNOSTIC LOGIC:
   1. VOLTAGE SAG: drop under load relative to the idle rail. Sag above
      WATTPULSE_SAG_WARN_PCT indicates a supply or battery that cannot hold its
-     voltage under load (brownout).
+     voltage under load (brownout). Only measured when a sample was taken under
+     load, so a session without a load test makes no sag verdict.
   2. HANDSHAKE/CONNECTION: when sag stays below WATTPULSE_SAG_INFO_PCT but the
      kernel logs power state changes, the fault is physical: dirty or bent
      connector pins, a cracked cable, or a failing DC port.

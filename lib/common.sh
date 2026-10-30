@@ -80,11 +80,13 @@ wp_summary_line() {
     state=$(wp_field "$file" state)
     voltage=$(wp_field "$file" voltage_v)
     sag=$(wp_field "$file" sag_loaded_pct)
+    [[ $sag == null ]] && sag=""
+    sag=${sag:+$sag%}
     verdict=$(wp_field "$file" verdict)
     verdict_exit=$(wp_field "$file" verdict_exit)
     health=$(wp_field "$file" health_pct)
-    printf 'host %s: %sV, state %s, load sag %s%%, verdict %s (exit %s)' \
-        "${host:-unknown}" "${voltage:-n/a}" "${state:-unknown}" "${sag:-0}" \
+    printf 'host %s: %sV, state %s, load sag %s, verdict %s (exit %s)' \
+        "${host:-unknown}" "${voltage:-n/a}" "${state:-unknown}" "${sag:-n/a}" \
         "${verdict:-UNKNOWN}" "${verdict_exit:-3}"
     [[ $health == null || -z $health ]] || printf ', capacity %s%% of design' "$health"
     # Explicit, because ending a function on a conditional makes the function's exit
@@ -249,8 +251,8 @@ wp_metric_help() {
         wattpulse_voltage_floor_v)  printf 'Critical floor of the rail. Below it, the hardware calls it a fault.' ;;
         wattpulse_floor_margin_v)   printf 'Distance to the critical floor. Zero means the rail is below it.' ;;
         wattpulse_sag_pct)          printf 'Voltage drop relative to the highest reading in this process.' ;;
-        wattpulse_sag_loaded_pct)   printf 'Drop from the idle rail to the lowest reading taken under load.' ;;
-        wattpulse_sag_idle_pct)     printf 'Drop across readings taken without a load test.' ;;
+        wattpulse_sag_loaded_pct)   printf 'Drop from the idle rail to the lowest reading taken under load. Absent when the session took no sample under load.' ;;
+        wattpulse_sag_idle_pct)     printf 'Drop across readings taken without a load test. Absent when every sample was loaded.' ;;
         wattpulse_ripple_mv)        printf 'Standard deviation of the voltage readings, in millivolts.' ;;
         wattpulse_charge_pct)       printf 'Battery charge percentage.' ;;
         wattpulse_power_w)          printf 'Power draw.' ;;

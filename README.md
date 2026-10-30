@@ -163,7 +163,8 @@ cause. They are summarised here; the full list of causes is under [Exit codes](#
 
 1. **Voltage sag.** The drop under load relative to the idle rail. Sag at or above
    `WATTPULSE_SAG_WARN_PCT` (15% by default) is a brownout: the adapter or the cells cannot hold their
-   voltage under load.
+   voltage under load. Only a session that took a sample under load can be judged this way; without one
+   the figure is reported as not measured and no sag verdict is made.
 2. **Connection events.** When sag stays low but the kernel logs power state changes while all OS idle
    dimming is suspended, the fault is physical: dirty or bent connector pins, a cracked cable, or a
    failing DC port.
@@ -269,7 +270,7 @@ NOMINAL:       12.60V (sysfs:voltage_max_design)   critical floor 10.80V
 CHARGE:        84%   min 84%   max 84%
 CURRENT:       0.920A   draw 11.592W
 HEALTH:        93.56% of design   cycles 412
-SAG:           total 0.00%   idle 0.00%   under load 0.00%
+SAG:           total 0.00%   idle 0.00%   under load n/a
 SAMPLES:       idle 4   under load 0
 --------------------------------------------------------------------------
   POWER EVENTS (0):  under-voltage 0   connection 0   acpi 0   throttling 0   thermal 0
@@ -286,8 +287,8 @@ A Raspberry Pi whose rail sits under the 4.63V floor, headless (`--quiet`). Note
 ```
 
 ```
-2026-10-04T15:57:00Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=0.00% state=unknown verdict=BROWNOUT events=0
-2026-10-04T15:57:01Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=0.00% state=unknown verdict=BROWNOUT events=0
+2026-10-04T15:57:00Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=n/a state=unknown verdict=BROWNOUT events=0
+2026-10-04T15:57:01Z host=pi4 sample volt=4.60V charge=n/a sag_total=0.00% sag_loaded=n/a state=unknown verdict=BROWNOUT events=0
 
 ==========================================================================
                         SESSION SUMMARY & ANALYSIS
@@ -298,7 +299,7 @@ A Raspberry Pi whose rail sits under the 4.63V floor, headless (`--quiet`). Note
   VOLTAGE:         min 4.60V      max 4.60V
   REFERENCE:       nominal 5.00V    critical floor 4.63V    (sysfs:voltage_max)
   CURRENT:         1.180A     draw 5.428W
-  SAG:             total 0.00%   idle 0.00%   under load 0.00%
+  SAG:             total 0.00%   idle 0.00%   under load n/a
 
   --- ANALYSIS ---
   [!] DIAGNOSIS: BROWNOUT / CAPACITY ISSUE
@@ -434,10 +435,12 @@ Sinks live in `plugins/` and are enabled by name:
 Copy `wattpulse.conf.example` to `wattpulse.conf`, keep credentials there rather than on the command line
 (the command line is visible to every process), and set `chmod 600 wattpulse.conf`.
 
-A minimal Grafana setup: run the Pushgateway sink, then graph `wattpulse_sag_loaded_pct`,
-`wattpulse_voltage_v` and `wattpulse_health_pct`. Full details on every sink, and how to write your own,
-are in [docs/PLUGINS.md](docs/PLUGINS.md). Home Assistant has its own guide, with use cases and
-automations, in [docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md).
+A minimal Grafana setup: run the Pushgateway sink with a load test (`-s`), then graph
+`wattpulse_sag_loaded_pct`, `wattpulse_voltage_v` and `wattpulse_health_pct`. The loaded sag is
+only published when a load test ran, so a plain run graphs the overall sag instead. Full details
+on every sink, and how to write your own, are in [docs/PLUGINS.md](docs/PLUGINS.md). Home
+Assistant has its own guide, with use cases and automations, in
+[docs/HOMEASSISTANT.md](docs/HOMEASSISTANT.md).
 
 ### JSON fields
 

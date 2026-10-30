@@ -66,13 +66,24 @@ selftest() {
 
     local saved_idle=$IDLE_MAX_V_UV saved_load=$LOAD_MIN_V_UV saved_min=$MIN_V_UV saved_max=$MAX_V_UV
     local saved_samples=$SAMPLE_COUNT saved_conn=${EVENT_KINDS[connection]} saved_health=$PS_HEALTH_PCT
+    local saved_load_samples=$SAMPLE_COUNT_LOAD saved_idle_min=$IDLE_MIN_V_UV
 
     IDLE_MAX_V_UV=12600000; LOAD_MIN_V_UV=10710000; MIN_V_UV=10710000; MAX_V_UV=12600000
-    SAMPLE_COUNT=5; EVENT_KINDS[connection]=0; PS_HEALTH_PCT=""
+    SAMPLE_COUNT=5; SAMPLE_COUNT_LOAD=5; EVENT_KINDS[connection]=0; PS_HEALTH_PCT=""
     assert_eq "loaded sag 15%" "$(sag_loaded_pct)" "15.00"
     compute_verdict
     assert_eq "verdict brownout on 15 pct sag" "$VERDICT" "BROWNOUT"
     assert_eq "verdict exit code" "$VERDICT_EXIT" "$EXIT_FAULT"
+
+    # The same drop with no sample taken under load is not a loaded sag and must
+    # not be judged as one: on a discharging pack the overall drop is charge, not
+    # sag, and the under-load threshold does not apply to it.
+    SAMPLE_COUNT_LOAD=0
+    assert_eq "no load sample means no loaded sag" "$(sag_loaded_pct)" ""
+    compute_verdict
+    assert_eq "an unmeasured sag is not a sag verdict" "$VERDICT" "HEALTHY"
+    assert_eq "and carries no sag cause" "$VERDICT_CAUSE" ""
+    SAMPLE_COUNT_LOAD=5
 
     LOAD_MIN_V_UV=12500000
     compute_verdict
@@ -107,6 +118,7 @@ selftest() {
 
     IDLE_MAX_V_UV=$saved_idle; LOAD_MIN_V_UV=$saved_load; MIN_V_UV=$saved_min; MAX_V_UV=$saved_max
     SAMPLE_COUNT=$saved_samples; EVENT_KINDS[connection]=$saved_conn; PS_HEALTH_PCT=$saved_health
+    SAMPLE_COUNT_LOAD=$saved_load_samples; IDLE_MIN_V_UV=$saved_idle_min
 
     local json
     json=$(build_payload selftest 0)

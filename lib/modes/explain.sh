@@ -33,7 +33,11 @@ explain() {
     printf '    capacity      %s' "$health"
     [[ -n ${PS_CYCLES:-} ]] && printf ' over %s cycles' "${PS_CYCLES}"
     printf '\n'
-    printf '    loaded sag    %s%% over %s sample(s) under load\n' "$sag_loaded" "$SAMPLE_COUNT_LOAD"
+    if [[ -n $sag_loaded ]]; then
+        printf '    loaded sag    %s%% over %s sample(s) under load\n' "$sag_loaded" "$SAMPLE_COUNT_LOAD"
+    else
+        printf '    loaded sag    not measured: no sample was taken under load\n'
+    fi
     if (( SAMPLE_COUNT_LOAD > 0 )); then
         printf '    load          %s average, peak %s, %s\n' \
             "$(tenths_str "$(load_loaded_avg)")" "$(tenths_str "$LOAD_PEAK_TENTHS")" \

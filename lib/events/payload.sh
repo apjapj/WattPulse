@@ -90,6 +90,11 @@ build_payload() {
     kvs throttle_reason "$(throttle_reason)"
 
     kv sag_pct "$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")"
+    # null, not the overall drop: a session that took no load sample has no
+    # loaded sag, and a consumer averaging this column must not read a fallback
+    # as a measurement. samples_load says which rows carry one.
+    kv sag_loaded_pct "$(s=$(sag_loaded_pct); [[ -n $s ]] && printf '%s' "$s" || printf 'null')"
+    kv sag_idle_pct "$(s=$(sag_idle_pct); [[ -n $s ]] && printf '%s' "$s" || printf 'null')"
     kv ripple_mv "$(ripple_stddev_mv)"
     kv ripple_pct "$( [[ $RIPPLE_CV_BP -gt 0 ]] && bp_str "$RIPPLE_CV_BP" || printf 'null' )"
     kv load_avg "$( [[ $LOAD_AVG_TENTHS -gt 0 ]] && tenths_str "$LOAD_AVG_TENTHS" || printf 'null' )"
@@ -109,8 +114,6 @@ build_payload() {
     # at: across invocations the gap includes whatever the machine was doing.
     kvb charge_rate_cross_run "$CHARGE_SEED_CROSS"
     kvb load_sustained "$LOAD_SUSTAINED"
-    kv sag_loaded_pct "$(sag_loaded_pct)"
-    kv sag_idle_pct "$(sag_idle_pct)"
     kv samples "$SAMPLE_COUNT"
     kv samples_idle "$SAMPLE_COUNT_IDLE"
     kv samples_load "$SAMPLE_COUNT_LOAD"

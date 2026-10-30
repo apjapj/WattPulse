@@ -273,7 +273,8 @@ run macbook -t 2 -i 1 --no-journal --metrics "$WORK/textfile/wattpulse.prom" >/d
 if [[ -r $WORK/textfile/wattpulse.prom ]]; then ok "the metrics file is written"; else no "the metrics file is written"; fi
 metrics=$(cat "$WORK/textfile/wattpulse.prom" 2>/dev/null)
 assert_contains "voltage is exposed" "$metrics" "wattpulse_voltage_v{"
-assert_contains "load sag is exposed" "$metrics" "wattpulse_sag_loaded_pct{"
+assert_contains "overall sag is exposed" "$metrics" "wattpulse_sag_pct{"
+assert_not_contains "no load test means no loaded sag metric" "$metrics" "wattpulse_sag_loaded_pct{"
 assert_contains "capacity is exposed" "$metrics" "wattpulse_health_pct{"
 assert_contains "the host is a label" "$metrics" 'host="'
 assert_contains "there is a help-free value for each metric" "$metrics" "} "
@@ -560,6 +561,21 @@ asked=$(sed -n 's/.*--cpu \([0-9]*\).*/\1/p' "$WORK/loadargs" 2>/dev/null)
 assert_eq "stress-ng is asked for the decided core count" "$asked" "$applied"
 assert_contains "the runnable peak is published" "$(cat "$WORK/load.json")" '"load_running_max"'
 assert_contains "the load before the test is published" "$(cat "$WORK/load.json")" '"load_avg_before"'
+# A load test has to have a rail to compare against, so one idle sample is taken
+# before the load starts. Without it every sample is a loaded one and the loaded
+# sag has no reference.
+idle_samples=$(json_get "$WORK/load.json" samples_idle)
+if [[ $idle_samples =~ ^[0-9]+$ ]] && (( idle_samples >= 1 )); then
+    ok "a baseline sample is taken before the load starts"
+else
+    no "a baseline sample is taken before the load starts" "samples_idle=$idle_samples"
+fi
+loaded_sag=$(json_get "$WORK/load.json" sag_loaded_pct)
+if [[ -n $loaded_sag && $loaded_sag != null ]]; then
+    ok "the load test measures a loaded sag ($loaded_sag)"
+else
+    no "the load test measures a loaded sag" "sag_loaded_pct=$loaded_sag"
+fi
 # Whether this machine was busy when the suite ran is not something the test gets to
 # assume, so the contamination rule is asserted against both of its answers rather
 # than against whichever one the runner happened to produce. Asserting "false" here

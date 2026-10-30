@@ -23,12 +23,12 @@
 # either existed still parses: the reader counts the header columns rather than
 # assuming a position.
 #
-# samples_load exists because sag_loaded_pct quietly falls back to the overall sag
-# when a session took no load sample. That is the right thing for a single reading
-# to report and the wrong thing to put in a column that later gets averaged, since
-# it mixes a measured loaded sag with a fallback that is not one. Recording how many
-# loaded samples a row came from lets a comparison use only the rows that really
-# measured what the column says.
+# samples_load exists because this column falls back to the overall sag when a
+# session took no load sample (see history_append). The live payload publishes
+# null in the same case, but the file keeps a number so a comparison still has
+# something to read for rows written before that change, and the row records how
+# many loaded samples it came from so a comparison never averages a fallback as
+# if it were a measurement.
 HISTORY_HEADER="date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach,tag,samples_load"
 
 # A tag goes into a CSV, so anything that could break the row is replaced. A comma
@@ -75,10 +75,19 @@ history_append() {
             || { warn "cannot write $HISTORY_FILE, history disabled"; HISTORY_FILE=""; return 1; }
     fi
 
+    # The CSV keeps a numeric value on purpose. It is the only column the
+    # comparison feature can read an overall sag from, and samples_load says
+    # which rows really measured one, so a no-load row is marked rather than
+    # blank. The live payload does the opposite: it publishes null, because a
+    # consumer there has no samples_load check in front of it.
+    local sag_loaded_col
+    sag_loaded_col=$(sag_loaded_pct)
+    [[ -n $sag_loaded_col ]] || sag_loaded_col=$(sag_total_pct)
+
     printf '%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s\n' \
         "$today" "$host" "${PS_SUPPLY_NAME:-unknown}" \
         "$(jdec "$LAST_VOLT_UV" 1000000 3)" \
-        "$(sag_loaded_pct)" \
+        "$sag_loaded_col" \
         "$( [[ -n ${PS_HEALTH_PCT:-} ]] && bp_str "$PS_HEALTH_PCT" || printf 'null')" \
         "$( [[ -n ${PS_CYCLES:-} ]] && printf '%s' "${PS_CYCLES}" || printf 'null')" \
         "$( [[ -n ${PS_POWER_MW:-} ]] && jdec "$PS_POWER_MW" 1000 3 || printf 'null')" \

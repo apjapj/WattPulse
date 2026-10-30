@@ -14,8 +14,10 @@
 print_summary() {
     local sag_total sag_loaded sag_idle floor session_label
     sag_total=$(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")
-    sag_loaded=$(sag_loaded_pct)
+    sag_loaded=$(sag_loaded_pct)   # empty when no sample was taken under load
     sag_idle=$(sag_idle_pct)
+    local sag_loaded_disp=${sag_loaded:+$sag_loaded%}
+    local sag_idle_disp=${sag_idle:+$sag_idle%}
     floor=$(floor_volt)
     compute_verdict
     if (( RUN_DURATION > 0 )); then
@@ -56,7 +58,7 @@ print_summary() {
     if [[ -n ${PS_HEALTH_PCT:-} ]]; then
         printf '  %-16s %s%% of design%s\n' "CAPACITY:" "$(bp_str "$PS_HEALTH_PCT")" "${PS_CYCLES:+ (${PS_CYCLES} cycles)}"
     fi
-    printf '  %-16s total %s%%   idle %s%%   under load %s%%\n' "SAG:" "$sag_total" "$sag_idle" "$sag_loaded"
+    printf '  %-16s total %s%%   idle %s   under load %s\n' "SAG:" "$sag_total" "${sag_idle_disp:-n/a}" "${sag_loaded_disp:-n/a}"
     # A sag figure means nothing without the load it was taken at, and a load
     # test that got throttled part way through produces a flattering number.
     printf '  %-16s %s   ripple %smV' "LOAD:" "$(tenths_str "$LOAD_AVG_TENTHS")" "$(ripple_stddev_mv)"

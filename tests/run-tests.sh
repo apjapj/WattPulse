@@ -219,9 +219,18 @@ test_case "diagnostics: sag detection across a session" && {
 WATTPULSE_SAG_WARN_PCT=5
 WATTPULSE_INTERVAL=1
 EOF
+    # A load has to actually run for the drop to be a loaded sag: the baseline is
+    # taken before it starts, the changed rail is read under it.
+    mkdir -p "$WORK/fakebin"
+    cat > "$WORK/fakebin/stress-ng" <<'EOF'
+#!/usr/bin/env bash
+exec sleep 300
+EOF
+    chmod +x "$WORK/fakebin/stress-ng"
+    PATH="$WORK/fakebin:$PATH" \
     WATTPULSE_SYSFS_ROOT="$WORK/sag/power_supply" \
     WATTPULSE_EVENT_LOG="$WORK/events.log" NO_COLOR=1 \
-        "$WP" -t 6 --no-journal --config "$WORK/sag.conf" > "$WORK/sag.out" 2>&1 &
+        "$WP" -s --stress-secs 6 -t 6 --no-journal --config "$WORK/sag.conf" > "$WORK/sag.out" 2>&1 &
     pid=$!
     sleep 2
     printf '11500000\n' > "$WORK/sag/power_supply/BAT0/voltage_now"
@@ -230,7 +239,9 @@ EOF
     assert_exit "sag above the threshold exits 1" 1 "$rc"
     assert_contains "the summary says brownout" "$out" "DIAGNOSIS: BROWNOUT"
     assert_contains "the summary reports the measured sag" "$out" "under load 8.73%"
-    assert_contains "the summary separates idle sag from load sag" "$out" "idle 8.73%   under load"
+    # The baseline was read before the load started, so the idle drop is zero and
+    # the whole 8.73 points belong to the loaded rail.
+    assert_contains "the summary keeps idle and loaded sag apart" "$out" "idle 0.00%   under load 8.73%"
     assert_not_contains "the floor rule does not fire" "$out" "critical floor of 10.80V"
 }
 
@@ -357,7 +368,11 @@ test_case "sinks: HTTP delivery against a local recorder" && {
         fi
         assert_not_contains "influxdb fields do not leak to the sink log" \
             "$(cat "$WORK/plugins.log")" "voltage_v=4.600"
-        assert_contains "pushgateway exposes sag as a metric" "$bodies" "wattpulse_sag_loaded_pct{"
+        assert_contains "pushgateway exposes the overall sag" "$bodies" "wattpulse_sag_pct{"
+        # No load ran in this session, so there is no loaded sag to publish. A
+        # fallback under that name would be read as a measurement by every rule.
+        assert_not_contains "and publishes no loaded sag it did not measure" \
+            "$bodies" "wattpulse_sag_loaded_pct{"
         assert_contains "pushgateway tags the host" "$bodies" "host=\""
         assert_contains "home assistant state is the verdict" "$bodies" '"state":"brownout"'
         assert_contains "home assistant sends a bearer token" \

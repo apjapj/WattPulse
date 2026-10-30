@@ -91,8 +91,9 @@ power_w           voltage times current, or power_now
 health_pct        full charge as a percentage of design capacity
 cycles            cycle count where published
 sag_pct           overall drop relative to the session maximum
-sag_loaded_pct    drop from the idle rail to the lowest under load reading
-sag_idle_pct      drop across idle samples only
+sag_loaded_pct    drop from the idle rail to the lowest under load reading; null
+                  when the session took no sample under load, never a fallback
+sag_idle_pct      drop across idle samples only; null when there were none
 ripple_mv         standard deviation of the rail, millivolts
 ripple_pct        the same as a percentage of the mean voltage
 charge_rate_pct_hour  percent per hour; 0.0 is a measurement, null is "not yet known"

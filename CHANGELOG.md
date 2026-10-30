@@ -19,6 +19,16 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
 
 ### Fixed
 
+- **A loaded sag was reported when no load was ever applied.** `sag_loaded_pct` fell
+  back to the overall session drop, which on a discharging pack is charge rather than
+  sag, and the under-load threshold was applied to it. Worse, the load test started
+  before the first sample, so every sample was a loaded one and the fallback was the
+  only path there was. A load test now takes one idle baseline before the load starts,
+  the loaded figure is null (and the metric absent) when nothing was measured under
+  load, and no sag verdict is made from a fallback. The history file keeps its
+  documented numeric fallback, marked by `samples_load`, because the comparison
+  feature reads it; the live payload does not.
+
 - **A correctly sized adapter was called undersized.** The draw is milliwatts and the
   rating is watts, and the comparison used them raw, so any machine drawing more than
   about a watt was reported as `adapter_undersized`. The rating is converted before
