@@ -9,11 +9,20 @@ after the first load.
 
 ## Run it locally
 
+From the repository root:
+
 ```bash
-python3 -m http.server 8080 -d web
+make web
 ```
 
-Open <http://localhost:8080/>. A plain `file://` open will not register the service worker, and module
+That serves the app on <http://localhost:18650/>. 18650 is the size of a lithium-ion cell, and it is not
+a port anything else on a normal machine claims. Any free port works if you prefer another:
+
+```bash
+python3 -m http.server 18650 -d web
+```
+
+Open <http://localhost:18650/>. A plain `file://` open will not register the service worker, and module
 imports may be blocked, so use a server even for a quick look.
 
 ## Deploy it

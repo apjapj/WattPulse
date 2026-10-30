@@ -31,7 +31,7 @@ SHELL_TESTS := $(wildcard tests/readers/*.sh) $(wildcard tests/features/*.sh) \
                $(wildcard tests/prometheus/*.sh) $(wildcard tests/sinks/*.sh)
 
 .PHONY: help test lint check selftest doctor install uninstall install-units \
-        install-config metrics
+        install-config metrics web
 
 help:
 	@echo "make test          run every test suite (no hardware, no root)"
@@ -43,6 +43,7 @@ help:
 	@echo "make install-units install the systemd units and enable the check timer"
 	@echo "make install-config  print the paths of the files install would touch"
 	@echo "make metrics       write Prometheus text for node_exporter locally"
+	@echo "make web           serve the cost calculator PWA on http://localhost:18650"
 
 test:
 	./tests/run-tests.sh
@@ -73,6 +74,12 @@ metrics:
 	@./wattpulse.sh --quiet -t 0 -i 5 --metrics /tmp/wattpulse-textfile/wattpulse.prom \
 		--no-history --no-journal & \
 	 sleep 12; kill $$ 2>/dev/null; head -4 /tmp/wattpulse-textfile/wattpulse.prom
+
+# The PWA cost calculator. 18650 is the cell size of a lithium battery, and it
+# is not a port anything else on a normal machine claims.
+web:
+	@echo "cost calculator on http://localhost:18650/ (Ctrl-C stops it)"
+	python3 -m http.server 18650 -d web
 
 install:
 	install -d $(BINDIR) $(LIBDIR) $(DOCDIR) $(MANDIR) $(SYSCONFDIR) $(UNITDIR)

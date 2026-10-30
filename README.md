@@ -270,11 +270,12 @@ analytics, and it works offline once loaded. The arithmetic and the golden test 
 `--cost`, so the two cannot quietly disagree.
 
 ```bash
-python3 -m http.server 8080 -d web
-# open http://localhost:8080/ and use "Add to home screen"
+make web
+# open http://localhost:18650/ and use "Add to home screen"
 ```
 
-To publish it, copy `web/` to any static host or Forgejo Pages; all URLs are relative. See
+The port is 18650, the size of a lithium cell; nothing else on a normal machine claims it. To publish
+it, copy `web/` to any static host or Forgejo Pages; all URLs are relative. See
 [web/README.md](web/README.md) for deployment and cache-version notes.
 
 ## Use cases
