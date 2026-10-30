@@ -4,6 +4,60 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.11.0
+
+The sinks, checked against their own APIs: two of them could not deliver what they
+claimed, and the Uptime Kuma one now reports the round-trip time it was asked for.
+
+### Added
+
+- **Uptime Kuma round-trip time.** The `ping` Kuma graphs is the measured round
+  trip of the previous push to the same URL, because a push cannot carry its own
+  timing. It is stored per URL under `$TMPDIR` and turned off with
+  `WATTPULSE_UPTIMEKUMA_PING=0`; the first push of a fresh state carries no ping
+  rather than an invented number.
+
+### Fixed
+
+- **A correctly sized adapter was called undersized.** The draw is milliwatts and the
+  rating is watts, and the comparison used them raw, so any machine drawing more than
+  about a watt was reported as `adapter_undersized`. The rating is converted before
+  the comparison.
+- **`power_now` was read as milliwatts.** The driver publishes microwatts, so every
+  derived power figure was 1000 times too large. It is converted on read, like the
+  `voltage_now * current_now` path already was.
+- **`minutes_to_full` was 16.67 times too large.** MicroWh over milliwatts is
+  thousandths of an hour, not minutes.
+- **`--history` ignored `WATTPULSE_HISTORY` from the config file**, because the path
+  was captured during argument parsing, before the file was read. It is resolved
+  after the config file now, and `--no-history --history` still ends enabled.
+- **`--doctor` printed `sysfs selected: no` and `mains detected: no online flag`** on
+  working hardware, because those lines were printed before the first read. The read
+  now happens first, and a supply of type `Mains` counts as mains presence only when
+  its `online` attribute is `1`.
+- **A Raspberry Pi under-voltage flag was published as `on_battery`.** That field is
+  the UPS signal; the firmware flag is already reported as
+  `vcgencmd_under_voltage_now`.
+- **Uptime Kuma recorded every fault as `up`.** Its push API reads `status` and
+  `msg` from the query string and ignores the request body, so the JSON body the
+  sink posted was discarded and the monitor applied its `up` default. The sink now
+  sends query parameters, and `session_start` is `up` rather than the unsupported
+  `pending`.
+- **The MQTT last will was not registered with `WATTPULSE_MQTT_RETAIN=0`.** The
+  retain flag was baked into the base argument list and the will registration
+  sliced the last element off to remove it, which deleted the value of `-q`
+  instead when retention was off. The flag is now applied per publish, and the
+  will itself is retained when retention is on, so a subscriber connecting after
+  the host dies does not still read `online`.
+- **NUT status was matched by substring.** `OL` was found inside any driver
+  specific status text; the `OB` flag is now matched as a whole word, like the
+  apcaccess path already did.
+- The help text's diagnostic list now has the same six checks as the README
+  (critical floor and charger/pack were missing), and `--explain` keeps its step
+  numbering when the adapter rating is unknown.
+- The InfluxDB nanosecond assertion no longer hardcodes the leading digits of the
+  clock on the day it was written, so the suite does not go red as time passes.
+
 ## 4.10.1
 
 The Home Assistant integration, checked against Home Assistant's own documentation and source.

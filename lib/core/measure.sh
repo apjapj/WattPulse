@@ -134,8 +134,10 @@ read_power() {
     reader_read_all || return 1
     VOLT_FLOOR_UV=$PS_VOLT_FLOOR_UV
     NOMINAL_V_UV=$PS_NOMINAL_V_UV
+    # on_battery is the UPS signal only. A Raspberry Pi under-voltage flag is a
+    # different fact and is already published as vcgencmd_under_voltage_now; it
+    # must not make a machine with no UPS report that it is running from one.
     ON_BATTERY=$(wp_ctx_get nut_ups_on_battery)
-    [[ -n $ON_BATTERY ]] || ON_BATTERY=$(wp_ctx_get vcgencmd_under_voltage_now)
     return 0
 }
 
@@ -329,8 +331,10 @@ charge_update() {
     # not already full, where it would be zero and divide badly.
     if [[ ${PS_STATE,,} == charging || ${PS_STATE,,} == full ]] && (( energy_now < energy_full )); then
         if [[ -n ${PS_POWER_MW:-} ]] && (( PS_POWER_MW > 0 )); then
-            # microWh over milliwatts is minutes, which is the unit wanted.
-            MINUTES_TO_FULL=$(( (energy_full - energy_now) / PS_POWER_MW ))
+            # microWh over milliwatts is thousandths of an hour, so minutes are
+            # (energy in uWh) * 60 / (power in mW * 1000), which reduces to
+            # * 3 / (* 50). Dividing by the power alone was 16.67x too large.
+            MINUTES_TO_FULL=$(( (energy_full - energy_now) * 3 / (PS_POWER_MW * 50) ))
         fi
     fi
 
@@ -619,9 +623,13 @@ adapter_state() { # sets ADAPTER_ADEQUATE to ok, undersized or unknown
     ADAPTER_RATED_W=$rated
     draw=${PS_POWER_MW:-0}
     (( draw <= 0 )) && return 0
+    # draw is milliwatts and the rating is watts, so the rating is raised to
+    # milliwatts before the comparison. Comparing the two raw numbers declared
+    # every adapter undersized once the machine drew more than about a watt.
+    local rated_mw=$(( rated * 1000 ))
     # Ten percent of headroom before the adapter counts as undersized: a brick
     # rated exactly at peak draw is correctly sized and reports nothing.
-    if (( draw * 100 > (rated + rated / 10) * 100 )); then
+    if (( draw * 100 > rated_mw * 110 )); then
         ADAPTER_ADEQUATE="undersized"
     else
         ADAPTER_ADEQUATE="ok"

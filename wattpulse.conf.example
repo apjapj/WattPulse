@@ -173,6 +173,8 @@ WATTPULSE_HTTP_TIMEOUT=10
 # Healthchecks.io and Uptime Kuma push monitors.
 #WATTPULSE_HEALTHCHECKS_URL=
 #WATTPULSE_UPTIMEKUMA_URL=
+# Uptime Kuma's ping chart: 1 reports the previous push's round trip, 0 omits it.
+#WATTPULSE_UPTIMEKUMA_PING=1
 
 # Anything else: telegram, mail, a systemd unit, another script.
 #WATTPULSE_COMMAND=

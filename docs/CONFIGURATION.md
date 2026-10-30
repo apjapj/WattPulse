@@ -202,6 +202,7 @@ screensaver should keep working while a session runs.
 | `WATTPULSE_MQTT_DISCOVER` | `1` | Publish Home Assistant discovery config from the `mqtt` sink |
 | `WATTPULSE_MQTT_PREFIX` | `homeassistant` | Discovery topic prefix |
 | `WATTPULSE_MQTT_RETAIN` | `1` | Retain state messages |
+| `WATTPULSE_UPTIMEKUMA_PING` | `1` | Report the previous push's round trip as Kuma's `ping` |
 | `WATTPULSE_PLUGINS` | empty | Space or comma separated sink names, same syntax as `--plugins` |
 | `WATTPULSE_PLUGIN_DIR` | empty | Searched before the bundled `plugins/` directory |
 | `WATTPULSE_PLUGIN_TIMEOUT` | `5` | Seconds before a sink is killed |

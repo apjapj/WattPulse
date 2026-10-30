@@ -177,6 +177,28 @@ assert_eq "on battery is detected from OB" "$(json_get "$WORK/nut_ob.json" nut_u
 assert_eq "the low input voltage is read" "$(json_get "$WORK/nut_ob.json" voltage_v)" "189.000"
 if [[ $rc -eq 1 ]]; then ok "mains instability exits 1"; else no "mains instability exits 1" "got $rc"; fi
 
+# A status flag is a word, not a substring. The old test asked whether the
+# status contained "ol", which read every other flag as on line unless it
+# happened to match, and the default branch then called it on battery. A boost
+# flag on its own is the case that tells the two rules apart.
+cat > "$WORK/fakebin/upsc" <<'EOF'
+#!/usr/bin/env bash
+[[ ${1:-} == -l ]] && { printf 'myups\n'; exit 0; }
+cat <<OUT
+battery.runtime: 900
+input.voltage: 208
+ups.load: 55
+ups.status: BOOST
+ups.type: online
+OUT
+EOF
+out=$(PATH="$WORK/fakebin:$PATH" WATTPULSE_SYSFS_ROOT=/nonexistent \
+    WATTPULSE_HWMON_ROOT="$WORK/vc/hwmon" WATTPULSE_READER_ORDER=nut \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" WATTPULSE_PLUGIN_LOG="$WORK/p.log" \
+    NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/nut_boost.json"
+assert_eq "a boost flag without OB is not on battery" "$(json_get "$WORK/nut_boost.json" nut_ups_on_battery)" "0"
+
 printf '\033[1mthe sysfs reader, one concern at a time\033[0m\n'
 
 # The reader was one 178 line function because reading a supply genuinely is one

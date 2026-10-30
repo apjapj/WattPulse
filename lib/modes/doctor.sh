@@ -117,6 +117,11 @@ doctor() {
     fi
 
     printf '\n  readers (directory %s):\n' "$WATTPULSE_READER_DIR"
+    # Read once before reporting, so the selected supply, the mains flag and the
+    # nominal rail describe this machine rather than whatever the last reader
+    # left behind. The old order printed "sysfs selected: no" on hardware the
+    # report then read successfully a few lines later.
+    read_power >/dev/null 2>&1 && record_sample
     printf '    %-28s %s\n' "available:" "${WP_READERS[*]:-none}"
     printf '    %-28s %s\n' "active:" "${ACTIVE_READERS[*]:-none detected this hardware}"
     local r detected
@@ -157,7 +162,7 @@ doctor() {
 
     # One sample, so "what did it actually read" is answered rather than left to
     # inference. A failure here is not a doctor failure: the report is the point.
-    reader_read_all >/dev/null 2>&1 && record_sample
+    # The read itself happened above, before the selection lines were printed.
     if (( SAMPLE_COUNT > 0 )); then
         printf '\n  last reading:\n'
         printf '    %-28s %s\n' "supply:" "${PS_SUPPLY_NAME:-unknown}"

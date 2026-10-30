@@ -51,10 +51,12 @@ cat > "$WORK/bin/curl" <<'CURLEOF'
 printf '%s\n' "$*" >> "$WATTPULSE_SINK_CAPTURE"
 out=""
 prev=""
+wfmt=""
 for a in "$@"; do
     if [[ $prev == --data-binary || $prev == --data || $prev == --data-raw ]]; then
         out="$a"
     fi
+    [[ $prev == -w || $prev == --write-out ]] && wfmt=$a
     prev=$a
 done
 # @file means "the body is in this file", which is how the sinks pass it.
@@ -63,7 +65,12 @@ if [[ $out == @* && -r ${out#@} ]]; then
 elif [[ -n $out ]]; then
     printf '%s' "$out" > "$WATTPULSE_SINK_BODY"
 fi
-printf '200'
+# -w asks for the timing, which the Uptime Kuma sink converts to milliseconds.
+if [[ -n $wfmt ]]; then
+    printf '0.012'
+else
+    printf '200'
+fi
 exit 0
 CURLEOF
 chmod +x "$WORK/bin/curl"
@@ -135,7 +142,9 @@ run_sink() { # run_sink <sink> <event> <payload> [env assignments...]
     export WATTPULSE_SINK_BODY="$WORK/body.txt"
     : > "$WATTPULSE_SINK_CAPTURE"
     rm -f "$WATTPULSE_SINK_BODY"
-    env "$@" timeout 15 "$PLUGINS/$sink" "$event" "$payload" >/dev/null 2>&1
+    # TMPDIR is isolated too: a sink may keep a small cache there, and a test
+    # run must not leave it in the real one.
+    env TMPDIR="$WORK" "$@" timeout 15 "$PLUGINS/$sink" "$event" "$payload" >/dev/null 2>&1
 }
 
 body() { cat "$WATTPULSE_SINK_BODY" 2>/dev/null; }
@@ -230,6 +239,42 @@ else
         no "the topic keeps its configured prefix" "$(head -3 <<< "$topics")"
     fi
 fi
+
+# --- retain off must not break the client arguments ------------------------
+
+printf '\033[1mmqtt: retain off leaves the flags intact\033[0m\n'
+
+run_sink mqtt.sh sample "$WORK/hostile.json" \
+    WATTPULSE_MQTT_HOST=127.0.0.1 WATTPULSE_MQTT_PORT=1883 WATTPULSE_MQTT_RETAIN=0
+got=$(capture)
+assert_not_contains "the qos value stays attached to -q" "$got" "-q -t"
+assert_contains "the will is still registered with retain off" "$got" "--will-topic"
+assert_not_contains "retain off leaves the will unretained too" "$got" "--will-retain"
+
+run_sink mqtt.sh sample "$WORK/hostile.json" \
+    WATTPULSE_MQTT_HOST=127.0.0.1 WATTPULSE_MQTT_PORT=1883
+got=$(capture)
+assert_contains "the will is retained when retention is on" "$got" "--will-retain"
+
+# --- Uptime Kuma reads query parameters -----------------------------------
+
+# Kuma ignores the request body and reads status/msg/ping from the query
+# string. A body was accepted with 200 and recorded as "up", so a brownout
+# never reached the monitor while the sink reported success.
+printf '\033[1muptime kuma: the status is a query parameter\033[0m\n'
+
+run_sink uptime-kuma.sh threshold_breach "$WORK/hostile.json" \
+    TMPDIR="$WORK" WATTPULSE_UPTIMEKUMA_URL=http://127.0.0.1:1/api/push/token
+got=$(capture)
+assert_contains "a brownout is sent as status=down" "$got" "status=down"
+assert_contains "the summary travels in msg" "$got" "msg="
+assert_not_contains "the sink no longer posts a body the API ignores" "$got" "--data-binary"
+assert_not_contains "the first push invents no round-trip time" "$got" "ping="
+
+run_sink uptime-kuma.sh threshold_breach "$WORK/hostile.json" \
+    TMPDIR="$WORK" WATTPULSE_UPTIMEKUMA_URL=http://127.0.0.1:1/api/push/token
+got=$(capture)
+assert_contains "the next push reports the measured round trip" "$got" "ping=12"
 
 # --- JSON bodies have to stay valid JSON ----------------------------------
 

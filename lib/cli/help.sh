@@ -90,7 +90,14 @@ DIAGNOSTIC LOGIC:
      connector pins, a cracked cable, or a failing DC port.
   3. CAPACITY: full charge measured against the design capacity. Below
      WATTPULSE_HEALTH_WARN_PCT the cells, not the adapter, are the problem.
-  4. RAIL NOISE: ripple above WATTPULSE_RIPPLE_WARN_PCT of the mean voltage,
+  4. CRITICAL FLOOR: voltage below the absolute floor of the rail is a fault
+     regardless of percentage, which is what a Raspberry Pi under-voltage
+     report is.
+  5. THE CHARGER AND THE PACK: an adapter that cannot keep up (still
+     discharging on mains under load, or drawing more than its rating), a pack
+     that will not take a charge, and a USB-C source that keeps renegotiating
+     are each reported by name rather than as a generic brownout.
+  6. RAIL NOISE: ripple above WATTPULSE_RIPPLE_WARN_PCT of the mean voltage,
      which a drying capacitor shows while the average still looks correct.
 
 VERDICT CAUSES (the verdict_cause field, and what --explain says about each):

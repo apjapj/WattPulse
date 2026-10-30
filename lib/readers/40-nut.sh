@@ -74,14 +74,24 @@ reader_nut_read() {
         wp_ctx ups_source "nut:$ups"
 
         # On battery is the fact that matters: the mains is not what it claims.
+        # NUT reports status as a space separated flag list (OB DISCHRG, OL CHRG,
+        # ...), so the OB flag is matched as a word. A substring test read any
+        # driver specific text containing "ol" as on line, which is the same
+        # mistake the apcaccess path below already avoids.
         line=$(nut_value "$data" "ups.status")
-        case "${line,,}" in
-            *ol*) wp_ctx ups_on_battery 0; wp_ctx ups_status "$line" ;;
-            *)    wp_ctx ups_on_battery 1; wp_ctx ups_status "$line" ;;
-        esac
-        if [[ $(wp_ctx_get nut_ups_on_battery) == 1 ]]; then
+        local -a words=()
+        read -r -a words <<< "${line,,}"
+        local w on_battery=0
+        for w in "${words[@]}"; do
+            [[ $w == ob ]] && on_battery=1
+        done
+        if (( on_battery )); then
+            wp_ctx ups_on_battery 1
             PS_ONLINE=0
+        else
+            wp_ctx ups_on_battery 0
         fi
+        wp_ctx ups_status "$line"
         [[ $PS_VOLT_UV -gt 0 ]] && return 0
         return 0
     fi

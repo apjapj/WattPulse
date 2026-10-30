@@ -86,7 +86,9 @@ explain() {
             printf '\n  %s\n' "${C_BOLD}Do this, in order${C_RESET}"
             printf '    1. Read the wattage on the charger label and compare it with what this\n'
             printf '       machine draws under load, shown above.\n'
-            [[ -n $adapter ]] && printf '    2. The driver reports the adapter as %sW. If the label says less,\n' "$adapter"
+            printf '    2. Compare the wattage on the charger label with what this\n'
+            printf '       machine draws under load, shown above.\n'
+            [[ -n $adapter ]] && printf '       The driver reports its adapter as %sW; if the label says less,\n       the label is the one to trust.\n' "$adapter"
             printf '    3. Try the charger that shipped with the machine, then a higher rated one.\n'
             printf '    4. A third party charger of the right wattage is fine. A dock or a splitter\n'
             printf '       in the chain is the usual culprit when the brick itself is correct.\n'

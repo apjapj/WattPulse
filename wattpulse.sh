@@ -1,7 +1,7 @@
 #!/bin/bash
 
 # NAME: WattPulse
-# VERSION: 4.10.1
+# VERSION: 4.11.0
 # DESCRIPTION: Linux power diagnostic: load-isolated voltage sag, battery wear and
 #              charge rate, throttle attribution, a verdict with a cause and an
 #              exit code, and sinks for Prometheus, InfluxDB, MQTT and more.
@@ -13,7 +13,7 @@
 
 set -uo pipefail
 
-readonly WATTPULSE_VERSION="4.10.1"
+readonly WATTPULSE_VERSION="4.11.0"
 readonly WATTPULSE_PROGNAME="WattPulse"
 
 # Where the tool and its libraries live. A checkout keeps lib/ beside the script;
@@ -191,6 +191,12 @@ main_loop() {
 main() {
     parse_args "$@"
     load_config
+    # --history is resolved after the config file is read: capturing it during
+    # argument parsing used the built-in path and ignored WATTPULSE_HISTORY set
+    # in the file, which is documented as a configuration key.
+    if $HISTORY_REQUESTED; then
+        HISTORY_FILE=$WATTPULSE_HISTORY
+    fi
     $PLUGINS_DISABLED && PLUGIN_LIST=""
     if [[ -z $PLUGIN_LIST && -n $WATTPULSE_PLUGINS ]]; then
         PLUGIN_LIST=$WATTPULSE_PLUGINS

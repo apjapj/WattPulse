@@ -104,16 +104,20 @@ sysfs_select_rail() {
             type="unknown"
         fi
         SUPPLY_SUMMARY+="  $name: $type"$'\n'
-        case "$type" in
-            Battery)
+        case "${type,,}" in
+            battery)
                 if [[ -z $primary_type ]]; then
                     BAT_SUPPLY=$name
                     primary_type="Battery"
                     SUPPLY_KIND="battery"
                 fi
                 ;;
-            USB|Mono|Wall|USB_C|USB_PD|Unknown)
-                [[ -r "$WATTPULSE_SYSFS_ROOT/$name/online" ]] && ac_present=1
+            usb|mono|wall|usb_c|usb_pd|unknown|mains)
+                # "Mains detected" means the supply says it is online now, not
+                # merely that it publishes an online attribute.
+                if ps_get "$name" online && [[ $PS_VAL == 1 ]]; then
+                    ac_present=1
+                fi
                 ;;
         esac
         if [[ $type != Battery && -z $fallback ]] && ps_has "$name" voltage_now; then
@@ -169,7 +173,9 @@ sysfs_read_kind() {
 sysfs_read_energy() {
     # Some drivers publish power directly instead of voltage and current.
     if [[ -z $PS_CURRENT_UA || $PS_CURRENT_UA -eq 0 ]]; then
-        ps_get "$BAT_SUPPLY" power_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_POWER_MW=$PS_VAL
+        # power_now is microwatts in sysfs, while PS_POWER_MW is milliwatts.
+        # The derived V*I path below divides by 1e9 for the same reason.
+        ps_get "$BAT_SUPPLY" power_now && [[ $PS_VAL =~ ^[0-9]+$ ]] && PS_POWER_MW=$(( PS_VAL / 1000 ))
     fi
 
     # Charge state, as an absolute amount rather than a percentage, which is what

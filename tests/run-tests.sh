@@ -311,6 +311,7 @@ test_case "sinks: HTTP delivery against a local recorder" && {
         done
         base="http://127.0.0.1:$port"
         WATTPULSE_SYSFS_ROOT="$FIXTURES/raspberrypi-undervoltage/power_supply" \
+        TMPDIR="$WORK" \
         WATTPULSE_EVENT_LOG="$WORK/events.log" \
         WATTPULSE_PLUGIN_LOG="$WORK/plugins.log" \
         WATTPULSE_WEBHOOK_URL="$base/webhook" \
@@ -346,7 +347,14 @@ test_case "sinks: HTTP delivery against a local recorder" && {
         assert_contains "influxdb line carries the measurement" "$bodies" "wattpulse,host="
         assert_contains "influxdb line carries numeric fields" "$bodies" "voltage_v=4.600"
         assert_contains "influxdb line carries the verdict tag" "$bodies" "verdict=BROWNOUT"
-        assert_contains "influxdb line uses nanosecond precision" "$bodies" " 1791"
+        # Nanosecond precision is a 19 digit epoch at the end of the line. The old
+        # assertion hardcoded " 1791", the leading digits on the day it was
+        # written, so the suite went red as soon as the clock moved past them.
+        if printf '%s\n' "$bodies" | grep -Eq '^wattpulse,.* [0-9]{19}$'; then
+            ok "influxdb line uses nanosecond precision"
+        else
+            no "influxdb line uses nanosecond precision" "no 19 digit timestamp in a wattpulse line"
+        fi
         assert_not_contains "influxdb fields do not leak to the sink log" \
             "$(cat "$WORK/plugins.log")" "voltage_v=4.600"
         assert_contains "pushgateway exposes sag as a metric" "$bodies" "wattpulse_sag_loaded_pct{"
@@ -359,7 +367,7 @@ test_case "sinks: HTTP delivery against a local recorder" && {
         assert_contains "ntfy raises the priority on a fault" "$bodies" '"priority":5'
         assert_contains "slack sends a text field" "$bodies" '"text":'
         assert_contains "discord sends an embed" "$bodies" '"embeds":['
-        assert_contains "uptime kuma reports down" "$bodies" '"status":"down"'
+        assert_contains "uptime kuma reports down in the query string" "$paths" "status=down"
         assert_contains "the command sink sees the event" "$(cat "$WORK/command.log" 2>/dev/null)" "session_start"
         assert_contains "the command sink sees the verdict" "$(cat "$WORK/command.log" 2>/dev/null)" "threshold_breach BROWNOUT"
     fi
@@ -432,6 +440,20 @@ EOF
         NO_COLOR=1 "$WP" --once 2>/dev/null)
     printf '%s' "$out" > "$WORK/cfgenv2.json"
     assert_eq "the environment alone is honoured" "$(json_get "$WORK/cfgenv2.json" voltage_nominal_v)" "9.900"
+
+    # --history is resolved after the config file is read, so a history path in
+    # the file is used. Capturing it during argument parsing silently wrote to the
+    # built-in path instead.
+    cat > "$WORK/history.conf" <<EOF
+WATTPULSE_HISTORY=$WORK/config-history.csv
+EOF
+    WATTPULSE_CHARGE_STATE="$WORK/charge.state" \
+        wp macbook --once --history --config "$WORK/history.conf" >/dev/null 2>&1
+    if [[ -s $WORK/config-history.csv ]] && head -1 "$WORK/config-history.csv" | grep -q '^date,host,'; then
+        pass "--history writes the path from the config file"
+    else
+        fail "--history writes the path from the config file" "no header at $WORK/config-history.csv"
+    fi
 
     out=$(wp macbook --once --config "$WORK/override.conf" --no-plugins 2>&1)
     assert_not_contains "--no-plugins disables the configured sinks" "$out" "plugin loaded"

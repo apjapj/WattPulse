@@ -126,6 +126,64 @@ assert_eq "the adapter rating is read from the driver" "$(json_get "$WORK/unders
 assert_eq "drawing more than rated is a fault" "$(json_get "$WORK/undersized.json" verdict_cause)" "adapter_undersized"
 assert_contains "the reason names the draw" "$(json_get "$WORK/undersized.json" verdict_reason)" "adapter rated"
 
+# The other side of the same rule: a charger rated comfortably above the draw is
+# fine. The rating is in watts and the draw is in milliwatts, and comparing the
+# two raw numbers called every adapter undersized once anything was plugged in.
+mkdir -p "$WORK/fixtures/adequate/power_supply/BAT0"
+cp -r "$FIXTURES/macbook/power_supply/AC" "$WORK/fixtures/adequate/power_supply/"
+printf 'Battery\n' > "$WORK/fixtures/adequate/power_supply/BAT0/type"
+printf 'Charging\n' > "$WORK/fixtures/adequate/power_supply/BAT0/status"
+printf '12000000\n' > "$WORK/fixtures/adequate/power_supply/BAT0/voltage_now"
+printf '1000000\n' > "$WORK/fixtures/adequate/power_supply/BAT0/current_now"
+printf '20000000\n' > "$WORK/fixtures/adequate/power_supply/BAT0/voltage_max"
+printf '1500000\n' > "$WORK/fixtures/adequate/power_supply/BAT0/current_max"
+printf '12600000\n' > "$WORK/fixtures/adequate/power_supply/BAT0/voltage_max_design"
+
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/fixtures/adequate/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/adequate.json"
+assert_eq "12W from a 30W adapter is not a fault" "$(json_get "$WORK/adequate.json" verdict)" "HEALTHY"
+assert_eq "12W from a 30W adapter leaves the cause empty" "$(json_get "$WORK/adequate.json" verdict_cause)" ""
+assert_eq "the derived draw is in watts" "$(json_get "$WORK/adequate.json" power_w)" "12.000"
+
+# A driver that publishes power_now gives it in microwatts. It has to be read as
+# milliwatts like the rest of the payload, or every number derived from power is
+# a thousand times too big.
+mkdir -p "$WORK/fixtures/powernow/power_supply/BAT0"
+printf 'Battery\n' > "$WORK/fixtures/powernow/power_supply/BAT0/type"
+printf 'Discharging\n' > "$WORK/fixtures/powernow/power_supply/BAT0/status"
+printf '12000000\n' > "$WORK/fixtures/powernow/power_supply/BAT0/voltage_now"
+printf '12000000\n' > "$WORK/fixtures/powernow/power_supply/BAT0/power_now"
+printf '12600000\n' > "$WORK/fixtures/powernow/power_supply/BAT0/voltage_max_design"
+
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/fixtures/powernow/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/powernow.json"
+assert_eq "power_now is converted from microwatts to milliwatts" \
+    "$(json_get "$WORK/powernow.json" power_w)" "12.000"
+
+# Time to full is a unit conversion, not a guess: 20 Wh remaining at 12 W is 100
+# minutes. Dividing microWh by milliwatts gives thousandths of an hour, which the
+# tool used to print as minutes (16.67x too large).
+mkdir -p "$WORK/fixtures/tofull/power_supply/BAT0"
+printf 'Battery\n' > "$WORK/fixtures/tofull/power_supply/BAT0/type"
+printf 'Charging\n' > "$WORK/fixtures/tofull/power_supply/BAT0/status"
+printf '12000000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/voltage_now"
+printf '1000000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/current_now"
+printf '40000000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/energy_now"
+printf '60000000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/energy_full"
+printf '60000000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/energy_full_design"
+printf '12600000\n' > "$WORK/fixtures/tofull/power_supply/BAT0/voltage_max_design"
+
+out=$(WATTPULSE_SYSFS_ROOT="$WORK/fixtures/tofull/power_supply" \
+    WATTPULSE_HWMON_ROOT=/nonexistent WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" --once 2>/dev/null)
+printf '%s' "$out" > "$WORK/tofull.json"
+assert_eq "20Wh at 12W is 100 minutes to full" \
+    "$(json_get "$WORK/tofull.json" minutes_to_full)" "100"
+
 printf '\n\033[1mverdict: capacity and floor ordering\033[0m\n'
 
 out=$(run macbook --once 2>/dev/null); rc=$?
@@ -239,7 +297,8 @@ printf '\n\033[1mhistory: one row a day, trends and drift\033[0m\n'
 
 rm -f "$WORK/h.csv"
 WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
-    WATTPULSE_HISTORY="$WORK/h.csv" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+    WATTPULSE_HISTORY="$WORK/h.csv" WATTPULSE_CHARGE_STATE="$WORK/charge.state" \
+    WATTPULSE_EVENT_LOG="$WORK/e.log" \
     WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 "$WP" -t 3 -i 1 --no-journal --history >/dev/null 2>&1
 rows=$(wc -l < "$WORK/h.csv")
 assert_eq "the header plus one row for the day" "$rows" "2"
@@ -251,7 +310,8 @@ assert_contains "the verdict is recorded" "$row" "BROWNOUT"
 
 before=$(wc -l < "$WORK/h.csv")
 WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
-    WATTPULSE_HISTORY="$WORK/h.csv" NO_COLOR=1 "$WP" --once --history >/dev/null 2>&1
+    WATTPULSE_HISTORY="$WORK/h.csv" WATTPULSE_CHARGE_STATE="$WORK/charge.state" \
+    NO_COLOR=1 "$WP" --once --history >/dev/null 2>&1
 after=$(wc -l < "$WORK/h.csv")
 assert_eq "a second run on the same day does not add a row" "$before" "$after"
 
@@ -768,7 +828,8 @@ hist="$WORK/tagged.csv"
 rm -f "$hist"
 for tag in dock undock; do
     WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
-        WATTPULSE_HISTORY="$hist" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+        WATTPULSE_HISTORY="$hist" WATTPULSE_CHARGE_STATE="$WORK/charge.state" \
+        WATTPULSE_EVENT_LOG="$WORK/e.log" \
         WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
         "$WP" --once --history --tag "$tag" >/dev/null 2>&1
 done
@@ -788,7 +849,8 @@ fi
 hostile="$WORK/hostile.csv"
 rm -f "$hostile"
 WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/nonexistent \
-WATTPULSE_HISTORY="$hostile" WATTPULSE_EVENT_LOG="$WORK/e.log" \
+WATTPULSE_HISTORY="$hostile" WATTPULSE_CHARGE_STATE="$WORK/charge.state" \
+WATTPULSE_EVENT_LOG="$WORK/e.log" \
 WATTPULSE_PLUGIN_LOG="$WORK/p.log" NO_COLOR=1 \
     "$WP" --once --history --tag 'a,b"c' >/dev/null 2>&1
 cols=$(head -1 "$hostile" | awk -F, '{print NF}')
@@ -895,6 +957,12 @@ out=$(run macbook --doctor 2>&1)
 assert_contains "doctor lists the active readers" "$out" "active:"
 assert_contains "doctor shows a last reading" "$out" "last reading"
 assert_contains "doctor shows the floor hysteresis" "$out" "floor hysteresis"
+# The selection lines are printed after the reader has run, so they name the
+# supply the report then reads instead of "no" on working hardware.
+selected=$(printf '%s\n' "$out" | sed -n 's/^ *sysfs selected: *//p')
+assert_eq "doctor names the supply it read" "$selected" "BAT0"
+mains=$(printf '%s\n' "$out" | sed -n 's/^ *mains detected: *//p')
+assert_eq "doctor reports an online mains supply" "$mains" "yes"
 
 printf '\n\033[1mexplain: plain English with steps\033[0m\n'
 

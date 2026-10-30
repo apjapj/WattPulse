@@ -70,18 +70,19 @@ fi
 
 args=(-h "$WATTPULSE_MQTT_HOST" -p "$port" -q 1)
 [[ -n ${WATTPULSE_MQTT_USER:-} ]] && args+=(-u "$WATTPULSE_MQTT_USER" -P "${WATTPULSE_MQTT_PASS:-}")
-[[ $retain != 0 ]] && args+=(-r)
+# Retain is a per publish flag, not part of the base argument list. It used to be
+# appended there and the will registration sliced the last element off to drop
+# "-r", which deleted the value of "-q" whenever retain was off and made the
+# registration fail silently.
+retain_arg=(-r)
+[[ $retain == 0 ]] && retain_arg=(-R)
 
 verdict=$(wp_field "$payload" verdict)
 state=${verdict:-unknown}
 state=${state,,}
 
 pub() { # pub <topic> <message>
-    if [[ $retain != 0 ]]; then
-        mosquitto_pub "${args[@]}" -t "$1" -m "$2"
-    else
-        mosquitto_pub "${args[@]}" -R -t "$1" -m "$2"
-    fi
+    mosquitto_pub "${args[@]}" "${retain_arg[@]}" -t "$1" -m "$2"
 }
 
 # ---------------------------------------------------------------------------
@@ -205,10 +206,15 @@ publish_discovery() {
         "{\"name\":\"Last event\",\"unique_id\":\"${dev_id}_last_event\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_reason }}\",\"icon\":\"mdi:message-alert\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"$expire,\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
 
     # The last will is what makes a dead machine show as unavailable rather than
-    # frozen at its last healthy value. Registered once, retained.
-    mosquitto_pub "${args[@]:0:$((${#args[@]} - 1))}" \
-        -t "$topic/availability" -m offline -q 1 \
-        --will-topic "$topic/availability" --will-payload offline 2>/dev/null || true
+    # frozen at its last healthy value. Registered once, and retained like the
+    # state, or a subscriber that connects after the machine dies still reads
+    # "online" from the broker.
+    local -a will_retain=()
+    (( retain != 0 )) && will_retain=(--will-retain)
+    mosquitto_pub "${args[@]}" "${retain_arg[@]}" \
+        -t "$topic/availability" -m offline \
+        --will-topic "$topic/availability" --will-payload offline \
+        --will-qos 1 "${will_retain[@]}" 2>/dev/null || true
 
     STATE_JSON=$state_json
     return 0

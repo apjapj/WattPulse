@@ -45,9 +45,9 @@ parse_args() {
             -o|--report) need_value "$1" "${2:-}"; REPORT_FILE=$2; shift ;;
             --jsonl) need_value "$1" "${2:-}"; JSONL_TARGET=$2; shift ;;
             --metrics) need_value "$1" "${2:-}"; METRICS_FILE=$2; shift ;;
-            --history) HISTORY_FILE=${WATTPULSE_HISTORY:-}; TRACK_CHARGE=true ;;
+            --history) HISTORY_REQUESTED=true; TRACK_CHARGE=true ;;
             --track-charge) TRACK_CHARGE=true ;;
-            --no-history) HISTORY_FILE=/dev/null ;;
+            --no-history) HISTORY_REQUESTED=false; HISTORY_FILE=/dev/null ;;
             --explain) EXPLAIN_ONLY=true ;;
             --report-history) REPORT_HISTORY=true ;;
             --tag) need_value "$1" "${2:-}"; HISTORY_TAG=$2; shift ;;

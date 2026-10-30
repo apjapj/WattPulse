@@ -5,7 +5,7 @@ __        __    _   _   ____        _
   \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
    \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
 _____/\______/\/\_____/\_______/\/\/\___________/\_____
-  trust your budget power supply   v4.10.1
+  trust your budget power supply   v4.11.0
 ```
 
 WattPulse is a power diagnostic for Linux laptops, single board computers, desktops and UPS-backed
@@ -14,7 +14,7 @@ charge rate and the CPU's throttle state, and ends every session with a verdict 
 `INTERMITTENT` or `BROWNOUT`), a cause, and an exit code a monitoring check can act on. It is pure bash
 with no `bc`, and it reports to InfluxDB, Prometheus, Home Assistant, MQTT, ntfy, Slack, Discord and more.
 
-Current version: **v4.10.1**
+Current version: **v4.11.0**
 
 ## Historical origins
 
@@ -259,7 +259,7 @@ The live dashboard on a healthy machine, redrawn every interval:
 
 ```
 ==========================================================================
-             _/\/\_/\_ WattPulse v4.10.1  DIAGNOSTIC DASHBOARD
+             _/\/\_/\_ WattPulse v4.11.0  DIAGNOSTIC DASHBOARD
   STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
 ==========================================================================
 SUPPLY:        BAT0 (sysfs)
