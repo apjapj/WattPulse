@@ -59,9 +59,9 @@ print_summary() {
     printf '  %-16s total %s%%   idle %s%%   under load %s%%\n' "SAG:" "$sag_total" "$sag_idle" "$sag_loaded"
     # A sag figure means nothing without the load it was taken at, and a load
     # test that got throttled part way through produces a flattering number.
-    printf '  %-16s %s   ripple %smV' "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")" "$(ripple_stddev_mv)"
+    printf '  %-16s %s   ripple %smV' "LOAD:" "$(tenths_str "$LOAD_AVG_TENTHS")" "$(ripple_stddev_mv)"
     if (( SAMPLE_COUNT_LOAD > 0 )); then
-        printf '   under test %s (peak %s)' "$(bp_str "$(load_loaded_avg)")" "$(bp_str "$LOAD_PEAK_TENTHS")"
+        printf '   under test %s (peak %s)' "$(tenths_str "$(load_loaded_avg)")" "$(tenths_str "$LOAD_PEAK_TENTHS")"
         printf '   on %s of %s cores' "$LOAD_CPUS_APPLIED" "$LOAD_CPUS_TOTAL"
         printf ', %s left free' "$LOAD_CPUS_RESERVED"
         printf ', %s runnable at peak' "$LOAD_RUNNING_MAX"
@@ -70,7 +70,7 @@ print_summary() {
     $LOAD_SUSTAINED || printf '  %-16s load was not sustained, so the sag figure is optimistic\n' ""
     if $LOAD_CONTAMINATED; then
         printf '  %-16s the machine was already at %s before the test started, so the sag\n' \
-            "OTHER WORK:" "$(bp_str "$LOAD_AVG_BEFORE_TENTHS")"
+            "OTHER WORK:" "$(tenths_str "$LOAD_AVG_BEFORE_TENTHS")"
         printf '  %-16s figure carries that demand on the supply too. Repeat it on an idle\n' ""
         printf '  %-16s machine before trusting it.\n' ""
     fi

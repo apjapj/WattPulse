@@ -55,6 +55,11 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
 - The help text's diagnostic list now has the same six checks as the README
   (critical floor and charger/pack were missing), and `--explain` keeps its step
   numbering when the adapter rating is unknown.
+- **Every load average was published ten times too small.** The load figures are
+  kept in tenths, and were formatted with the basis point helper, so 3.8 read as
+  0.38 in `--once`, the dashboard, `--explain`, the payload and the Prometheus
+  metric. They use a tenths formatter now, and the contamination test agrees with
+  the rule the tool actually applies.
 - The InfluxDB nanosecond assertion no longer hardcodes the leading digits of the
   clock on the day it was written, so the suite does not go red as time passes.
 

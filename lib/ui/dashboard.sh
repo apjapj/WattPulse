@@ -62,7 +62,7 @@ render_dashboard() {
         # first number the second cannot be read: a load average means something
         # different when the test asked for fifteen workers than when something
         # else was already saturating the box.
-        LOAD_NOTE="   test $(bp_str "$(load_loaded_avg)") peak $(bp_str "$LOAD_PEAK_TENTHS")"
+        LOAD_NOTE="   test $(tenths_str "$(load_loaded_avg)") peak $(tenths_str "$LOAD_PEAK_TENTHS")"
         LOAD_NOTE="$LOAD_NOTE on ${LOAD_CPUS_APPLIED}/${LOAD_CPUS_TOTAL} cores"
         $LOAD_SUSTAINED || LOAD_NOTE="$LOAD_NOTE NOT SUSTAINED"
         $LOAD_CONTAMINATED && LOAD_NOTE="$LOAD_NOTE OTHER WORK ALREADY RUNNING"
@@ -123,7 +123,7 @@ render_dashboard() {
             row "$(kv_line "HEALTH:" "${hcolor}$(bp_str "$PS_HEALTH_PCT")% of design${C_RESET}${PS_CYCLES:+   cycles $PS_CYCLES}")"
         fi
         row "$(kv_line "SAG:" "total $(bp_str "$(sag_bp "$MAX_V_UV" "$MIN_V_UV")")%   idle $(sag_idle_pct)%   under load $(sag_loaded_pct)%")"
-        row "$(kv_line "LOAD:" "$(bp_str "$LOAD_AVG_TENTHS")   ripple $(ripple_stddev_mv)mV$LOAD_NOTE")"
+        row "$(kv_line "LOAD:" "$(tenths_str "$LOAD_AVG_TENTHS")   ripple $(ripple_stddev_mv)mV$LOAD_NOTE")"
         local charge_note=""
         # The rate is only worth printing once there are two readings to compare.
         # "null%/h" on the first frame of a session is noise, not information.

@@ -44,6 +44,19 @@ bp_str() { # basis points -> decimal string, negatives included
     printf -- '%s%d.%02d' "$sign" "$(( v / 100 ))" "$(( v % 100 ))"
 }
 
+# tenths_str <tenths> -> one decimal place, for the load average fields.
+#
+# bp_str takes basis points, and the load figures are tenths, which is why they
+# read ten times too small everywhere they were published or printed.
+tenths_str() {
+    local v=$1 sign=""
+    if (( v < 0 )); then
+        sign='-'
+        v=$(( -v ))
+    fi
+    printf -- '%s%d.%d' "$sign" "$(( v / 10 ))" "$(( v % 10 ))"
+}
+
 # drop_bp <numerator> <denominator> -> the ratio as basis points, clamped at zero
 drop_bp() {
     local num=$1 den=$2

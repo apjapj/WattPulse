@@ -50,7 +50,7 @@ exposition_text() {
         (( RIPPLE_COUNT >= 2 )) && put wattpulse_ripple_mv "$(ripple_stddev_mv)"
         put wattpulse_events_total "$EVENT_TOTAL"
         put wattpulse_samples_loaded "$SAMPLE_COUNT_LOAD"
-        put wattpulse_load_avg "$(bp_str "$LOAD_AVG_TENTHS")"
+        put wattpulse_load_avg "$(tenths_str "$LOAD_AVG_TENTHS")"
         # What the test asked for, next to what the machine was doing. A load
         # average on its own cannot be read without them: the same number means
         # different things depending on how much of it was ours.

@@ -36,14 +36,14 @@ explain() {
     printf '    loaded sag    %s%% over %s sample(s) under load\n' "$sag_loaded" "$SAMPLE_COUNT_LOAD"
     if (( SAMPLE_COUNT_LOAD > 0 )); then
         printf '    load          %s average, peak %s, %s\n' \
-            "$(bp_str "$(load_loaded_avg)")" "$(bp_str "$LOAD_PEAK_TENTHS")" \
+            "$(tenths_str "$(load_loaded_avg)")" "$(tenths_str "$LOAD_PEAK_TENTHS")" \
             "$( $LOAD_SUSTAINED && printf 'sustained' || printf 'NOT SUSTAINED, so the sag figure is optimistic' )"
         # What the test asked for. The load average above is the machine's, not
         # ours, so on its own it cannot be told apart from somebody else's work.
         printf '    load applied  %s of %s cores, %s left free, %s runnable at peak\n' \
             "$LOAD_CPUS_APPLIED" "$LOAD_CPUS_TOTAL" "$LOAD_CPUS_RESERVED" "$LOAD_RUNNING_MAX"
         printf '    before test   %s, which is what the machine was already doing\n' \
-            "$(bp_str "$LOAD_AVG_BEFORE_TENTHS")"
+            "$(tenths_str "$LOAD_AVG_BEFORE_TENTHS")"
         if $LOAD_CONTAMINATED; then
             printf '    WARNING: the machine was already busy before the test began, so the\n'
             printf '    sag figure carries that demand on the supply as well. Repeat it on an\n'
