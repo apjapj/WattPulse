@@ -316,20 +316,36 @@ WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" WATTPULSE_HWMON_ROOT=/none
 after=$(wc -l < "$WORK/h.csv")
 assert_eq "a second run on the same day does not add a row" "$before" "$after"
 
-# A month of decline, which is what drift is for.
-python3 - "$WORK/trend.csv" <<'PY'
-import sys
-rows = ["date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach"]
-v = 12.58
-import datetime
-start = datetime.date(2026, 8, 1)
-for i in range(40):
-    v -= 0.020
-    d = (start + datetime.timedelta(days=i)).isoformat()
-    rows.append(f"{d},ufo-1,BAT0,{v:.3f},{(12.6-v)/12.6*100:.2f},{72.4-i*0.02:.2f},{400+i*2},55.0,null,HEALTHY,none,84,false")
-open(sys.argv[1], "w").write("\n".join(rows) + "\n")
-PY
-out=$(WATTPULSE_HISTORY="$WORK/trend.csv" NO_COLOR=1 "$WP" --report-history --days 400 2>&1)
+# A month of decline, which is what drift is for. Generated with bash and date,
+# not Python: the tool ships to hosts without Python, and a test suite that needs
+# it turns a missing package into five red trend tests.
+{
+    printf '%s\n' 'date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach'
+    for ((i = 0; i < 40; i++)); do
+        v_mv=$(( 12560 - i * 20 ))
+        sag_bp=$(( ((12600 - v_mv) * 10000 + 6300) / 12600 ))
+        health_h=$(( 7240 - i * 2 ))
+        day=$(date -d "2026-08-01 + $i days" +%F)
+        printf '%s,ufo-1,BAT0,%d.%03d,%d.%02d,%d.%02d,%d,55.0,null,HEALTHY,none,84,false\n' \
+            "$day" $(( v_mv / 1000 )) $(( v_mv % 1000 )) \
+            $(( sag_bp / 100 )) $(( sag_bp % 100 )) \
+            $(( health_h / 100 )) $(( health_h % 100 )) $(( 400 + i * 2 ))
+    done
+} > "$WORK/trend.csv"
+
+# The sparkline is made by slicing a string of block characters. In a non-UTF-8
+# locale bash slices bytes, the line becomes mojibake, and the descent check
+# fails even though the report is correct. Use the first UTF-8 locale the image
+# actually has, not a name that may not exist.
+sparkline_locale=""
+while IFS= read -r loc; do
+    case ${loc,,} in
+        *utf-8 | *utf8) sparkline_locale=$loc; break ;;
+    esac
+done < <(locale -a 2>/dev/null)
+[[ -n $sparkline_locale ]] || sparkline_locale=C.UTF-8
+
+out=$(LC_ALL="$sparkline_locale" WATTPULSE_HISTORY="$WORK/trend.csv" NO_COLOR=1 "$WP" --report-history --days 400 2>&1)
 assert_contains "the trend is shown with a sparkline" "$out" "loaded voltage"
 assert_contains "a declining rail is detected" "$out" "drift:"
 assert_contains "a decline is called a decline" "$out" "real decline"
