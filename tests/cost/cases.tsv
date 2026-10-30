@@ -1,0 +1,13 @@
+# Shared golden cases for the running-cost arithmetic.
+# Read by tests/cost/web.test.mjs and by the cost test in tests/run-tests.sh.
+# Columns: watts, hours_per_day, days_per_year, price_milli_per_kwh,
+#          efficiency_bp (0 = not applied), kwh_year, cost_year
+# Percentages are hundredths: 150 is 0.150 per kWh, 8800 is 88%.
+65	8	365	300	0	189.80	56.94
+8	24	365	300	0	70.08	21.02
+8	24	365	300	8000	87.60	26.28
+8	24	365	300	8800	79.62	23.88
+5	24	365	300	0	43.80	13.14
+0.5	24	365	300	0	4.38	1.31
+30	8	250	300	0	60.00	18.00
+10	12	300	150	0	36.00	5.40

@@ -50,6 +50,7 @@ test:
 	./tests/features/run-feature-tests.sh
 	./tests/prometheus/run-prom-tests.sh
 	./tests/sinks/run-sink-tests.sh
+	./tests/cost/run-cost-tests.sh
 
 lint:
 	@command -v $(SHELLCHECK) >/dev/null 2>&1 \

@@ -158,6 +158,21 @@ EOF
 
     out=$("$WP" --cost --watts 65 --hours 8 --price 0.30 --efficiency 0 2>&1); rc=$?
     assert_exit "zero efficiency is rejected" 3 "$rc"
+
+    # The same golden cases the PWA test reads, so the two implementations cannot
+    # drift apart without both suites noticing.
+    while IFS=$'\t' read -r cw ch cd cp ce ck cc; do
+        [[ -z $cw || $cw == \#* ]] && continue
+        price=$(printf '%d.%03d' $(( cp / 1000 )) $(( cp % 1000 )))
+        args=(--cost --watts "$cw" --hours "$ch" --year-days "$cd" --price "$price" --json)
+        if (( ce > 0 )); then
+            eff=$(printf '%d.%02d' $(( ce / 100 )) $(( ce % 100 )))
+            args+=(--efficiency "$eff")
+        fi
+        out=$("$WP" "${args[@]}")
+        got=$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print("%.2f %.2f" % (d["kwh_year"], d["cost_year"]))' 2>/dev/null)
+        assert_eq "shared case ${cw}W ${ch}h ${cd}d ${cp}m ${ce}bp" "$got" "$ck $cc"
+    done < "$ROOT_DIR/tests/cost/cases.tsv"
 }
 
 test_case "cli: selftest and doctor" && {

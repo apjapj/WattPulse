@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>WattPulse cost calculator</title>
+<meta name="description" content="Work out what running a device costs per day, month and year. Works offline, needs no account, and follows the same arithmetic as the WattPulse CLI.">
+<meta name="theme-color" content="#0b1220">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="hero">
+  <p class="eyebrow">WattPulse</p>
+  <h1>What does it cost to run?</h1>
+  <p class="lede">Type the draw from a label, or use this machine's reading. The result is energy and money per day, month and year. Works offline, no account, nothing leaves this device.</p>
+</header>
+
+<main>
+  <section class="card" aria-labelledby="input-title">
+    <h2 id="input-title">1. What are you running?</h2>
+
+    <div class="presets" id="presets" role="group" aria-label="Device presets"></div>
+
+    <form id="form" novalidate>
+      <div class="grid">
+        <label class="field">
+          <span>Draw <em>watts</em></span>
+          <input id="watts" name="watts" type="text" inputmode="decimal" autocomplete="off" value="65" required>
+        </label>
+        <label class="field">
+          <span>Hours per day</span>
+          <input id="hours" name="hours" type="text" inputmode="decimal" autocomplete="off" value="8" required>
+        </label>
+        <label class="field">
+          <span>Days per year</span>
+          <input id="days" name="days" type="text" inputmode="numeric" autocomplete="off" value="365" required>
+        </label>
+        <label class="field">
+          <span>Price per kWh</span>
+          <input id="price" name="price" type="text" inputmode="decimal" autocomplete="off" value="0.30" required>
+        </label>
+        <label class="field">
+          <span>Currency <em>optional</em></span>
+          <input id="currency" name="currency" type="text" autocomplete="off" maxlength="8" placeholder="EUR">
+        </label>
+        <label class="field">
+          <span>Adapter efficiency <em>optional</em></span>
+          <input id="efficiency" name="efficiency" type="text" inputmode="decimal" autocomplete="off" placeholder="88">
+        </label>
+      </div>
+
+      <p class="hint">A label rating is a maximum. The bill follows what the device actually draws.</p>
+      <p id="error" class="error" role="alert" hidden></p>
+
+      <div class="actions">
+        <button type="submit" class="primary">Calculate</button>
+        <button type="button" id="share" class="ghost">Share</button>
+        <button type="button" id="copy" class="ghost">Copy JSON</button>
+      </div>
+      <p id="feedback" class="feedback" role="status" aria-live="polite"></p>
+    </form>
+  </section>
+
+  <section id="results" class="results" aria-live="polite" aria-labelledby="result-title">
+    <h2 id="result-title" class="sr-only">Running cost</h2>
+    <article class="result">
+      <h3>Per day</h3>
+      <p class="money" id="cost-day">&ndash;</p>
+      <p class="energy" id="kwh-day">&ndash;</p>
+    </article>
+    <article class="result">
+      <h3>Per month</h3>
+      <p class="money" id="cost-month">&ndash;</p>
+      <p class="energy" id="kwh-month">&ndash;</p>
+    </article>
+    <article class="result featured">
+      <h3>Per year</h3>
+      <p class="money" id="cost-year">&ndash;</p>
+      <p class="energy" id="kwh-year">&ndash;</p>
+    </article>
+    <p class="assumptions" id="assumptions"></p>
+  </section>
+
+  <section class="card notes" aria-labelledby="how-title">
+    <h2 id="how-title">How this is calculated</h2>
+    <pre class="formula">kWh per day   = watts / 1000 &times; hours per day
+kWh per year  = kWh per day &times; days per year
+cost per year = kWh per year &times; price per kWh</pre>
+    <ul>
+      <li><strong>A rating is not a draw.</strong> A 65 W supply can deliver up to 65 W. It does not use 65 W all day. If you know the measured draw, use that instead.</li>
+      <li><strong>Efficiency is the wall side.</strong> A supply that delivers 65 W at 90% efficiency pulls about 72 W from the socket. Leave the field empty to see device-side figures.</li>
+      <li><strong>Standby counts.</strong> A charger left plugged in can draw 0.1 to 0.5 W for every hour of the year.</li>
+      <li><strong>Charging is not running.</strong> Energy stored in a battery is not energy spent, and a laptop may report power on the battery side.</li>
+    </ul>
+    <p class="small">The arithmetic is the same integer arithmetic as <code>wattpulse --cost</code>. The golden cases live in <code>tests/cost/cases.tsv</code> and both implementations are tested against them.</p>
+  </section>
+</main>
+
+<footer>
+  <p><a href="https://github.com/apjapj/WattPulse">WattPulse</a> running-cost calculator. MIT licensed. No cookies, no analytics, no network requests after the first load.</p>
+</footer>
+
+<noscript>
+  <p class="card">This calculator needs JavaScript. The same arithmetic is available from the command line: <code>wattpulse --cost --watts 65 --hours 8 --price 0.30</code>.</p>
+</noscript>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>

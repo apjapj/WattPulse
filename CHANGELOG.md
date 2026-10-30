@@ -17,6 +17,9 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
   value, falls back to this machine's measured power, and prints JSON with
   `--json`. The tariff and currency can come from
   `WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH` and `WATTPULSE_CURRENCY`.
+- **An installable cost calculator PWA.** `web/` is a static, offline web app with
+  the same arithmetic as `--cost`, guarded by the shared cases in
+  `tests/cost/cases.tsv`. No backend, no account and no analytics.
 - **Uptime Kuma round-trip time.** The `ping` Kuma graphs is the measured round
   trip of the previous push to the same URL, because a push cannot carry its own
   timing. It is stored per URL under `$TMPDIR` and turned off with

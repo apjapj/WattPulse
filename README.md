@@ -263,6 +263,20 @@ A few honest notes:
 - **The battery replacement figure is different.** `capacity_cost` prices the wear in the pack, not the
   electricity to run it. The two are separate numbers on purpose.
 
+### On your phone
+
+The same calculator is an installable web app in [web/](web/). It has no backend, no account and no
+analytics, and it works offline once loaded. The arithmetic and the golden test cases are shared with
+`--cost`, so the two cannot quietly disagree.
+
+```bash
+python3 -m http.server 8080 -d web
+# open http://localhost:8080/ and use "Add to home screen"
+```
+
+To publish it, copy `web/` to any static host or Forgejo Pages; all URLs are relative. See
+[web/README.md](web/README.md) for deployment and cache-version notes.
+
 ## Use cases
 
 ### 1. Is my laptop charger actually strong enough?
@@ -854,7 +868,7 @@ and the directory names are the concern:
 `plugins/` source, so its path is part of the contract with third party sinks and cannot move.
 
 ```bash
-make test          # every suite: core, readers, features, every sink, Prometheus
+make test          # every suite: core, readers, features, every sink, Prometheus, cost (CLI and PWA)
 make lint          # shellcheck over the tool, the sinks and the tests
 make check         # lint then test
 ./wattpulse.sh --selftest
