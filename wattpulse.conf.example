@@ -48,6 +48,15 @@ WATTPULSE_HEALTH_WARN_PCT=80
 # hour. Set it to 0 to report the watt hours without the money.
 #WATTPULSE_CAPACITY_COST_MILLI_PER_WH=350
 
+# Electricity price for --cost, in thousandths per kWh: 300 means 0.300 per kWh.
+# There is no default. This is not the replacement cost above; one prices the
+# energy you buy, the other prices the wear in the pack.
+#WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH=300
+
+# Label appended to --cost figures, for example EUR or PLN. The number is not
+# converted or locale formatted, so this is the only currency context shown.
+#WATTPULSE_CURRENCY=
+
 # Voltage renegotiations on a USB source before the link is called unstable. A
 # cable or charger end that cannot hold the link renegotiates repeatedly, which
 # is often the first sign of a failing USB-C port or a marginal charger.

@@ -57,6 +57,36 @@ tenths_str() {
     printf -- '%s%d.%d' "$sign" "$(( v / 10 ))" "$(( v % 10 ))"
 }
 
+# ---------------------------------------------------------------------------
+# Running cost. Pure integer maths, like the rest of the tool, so a calculator
+# works on a machine with no hardware and in `--selftest` without fixtures.
+#
+# Units: milliwatts, hundredths of an hour, days, and milli-currency per kWh.
+# The last one is the same convention as WATTPULSE_CAPACITY_COST_MILLI_PER_WH,
+# where 300 means 0.300 per kWh.
+# ---------------------------------------------------------------------------
+cost_mwh_year() { # <milliwatts> <hours in hundredths> <days> -> milliwatt hours
+    printf '%d' $(( $1 * $2 * $3 / 100 ))
+}
+
+cost_wall_mw() { # <milliwatts> <efficiency in basis points> -> milliwatts at the wall
+    local eff=${2:-0}
+    (( eff > 0 )) || { printf '%d' "$1"; return 0; }
+    printf '%d' $(( $1 * 10000 / eff ))
+}
+
+cost_kwh_year() { # <milliwatts> <hours in hundredths> <days>
+    jdec "$(cost_mwh_year "$1" "$2" "$3")" 1000000 2
+}
+
+cost_money_milli_year() { # <milliwatts> <hours in hundredths> <days> <price milli/kWh>
+    printf '%d' $(( $(cost_mwh_year "$1" "$2" "$3") * $4 / 1000000 ))
+}
+
+cost_money_year() { # <milliwatts> <hours in hundredths> <days> <price milli/kWh>
+    jdec "$(cost_money_milli_year "$1" "$2" "$3" "$4")" 1000 2
+}
+
 # drop_bp <numerator> <denominator> -> the ratio as basis points, clamped at zero
 drop_bp() {
     local num=$1 den=$2

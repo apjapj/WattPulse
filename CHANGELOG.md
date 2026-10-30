@@ -11,6 +11,12 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
 
 ### Added
 
+- **A running cost calculator.** `--cost` turns watts, hours and a price into
+  energy and money per day, month and year. It takes `--watts`, `--hours`,
+  `--year-days`, `--price` and `--efficiency`, works without hardware on a label
+  value, falls back to this machine's measured power, and prints JSON with
+  `--json`. The tariff and currency can come from
+  `WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH` and `WATTPULSE_CURRENCY`.
 - **Uptime Kuma round-trip time.** The `ping` Kuma graphs is the measured round
   trip of the previous push to the same URL, because a push cannot carry its own
   timing. It is stored per URL under `$TMPDIR` and turned off with
@@ -19,10 +25,11 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
 
 ### Docs
 
-- The README now opens with a quick start, explains the verdicts and the vocabulary, and collects
-  realistic use cases. Background operation has its own guide in
-  [docs/SERVICE.md](docs/SERVICE.md), and the release-by-release notes moved to
-  [docs/HISTORY.md](docs/HISTORY.md).
+- The README now opens with a quick start, explains the verdicts and the vocabulary
+  (sorted A to Z), and collects realistic use cases. New sections explain how to read
+  a power supply label and how to work out what a device costs to run. Background
+  operation has its own guide in [docs/SERVICE.md](docs/SERVICE.md), and the
+  release-by-release notes moved to [docs/HISTORY.md](docs/HISTORY.md).
 
 ### Fixed
 

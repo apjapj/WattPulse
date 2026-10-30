@@ -82,6 +82,7 @@ for _wp_module in \
     lib/modes/history.sh \
     lib/modes/compare.sh \
     lib/modes/explain.sh \
+    lib/modes/cost.sh \
     lib/modes/doctor.sh \
     lib/modes/plugins-mode.sh \
     lib/modes/test-sink.sh \
@@ -253,6 +254,11 @@ main() {
         compute_verdict
         explain
         exit "$EXPLAIN_EXIT"
+    fi
+    if $COST_MODE; then
+        INFO_MODE=true
+        cost_mode
+        exit $?
     fi
 
     START_TIME=$(date +%s)

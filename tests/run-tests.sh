@@ -122,6 +122,44 @@ test_case "cli: version, help and usage errors" && {
     assert_contains "no supply points at doctor" "$out" "--doctor"
 }
 
+test_case "cost: what a label and a reading cost to run" && {
+    out=$("$WP" --cost --watts 65 --hours 8 --price 0.30); rc=$?
+    assert_exit "cost mode exits 0" 0 "$rc"
+    assert_contains "the annual energy is shown" "$out" "189.80 kWh/year"
+    assert_contains "the annual cost is shown" "$out" "56.94 per year"
+    assert_contains "a label value is called a maximum" "$out" "label rating is a maximum"
+
+    # 8 W at 80% efficiency is 10 W at the wall, which is what the meter counts.
+    out=$("$WP" --cost --watts 8 --hours 24 --price 0.30 --efficiency 80); rc=$?
+    assert_exit "efficiency is accepted" 0 "$rc"
+    assert_contains "efficiency changes the wall draw" "$out" "wall draw 10.0 W"
+    assert_contains "efficiency changes the energy" "$out" "87.60 kWh/year"
+    assert_contains "efficiency changes the cost" "$out" "26.28 per year"
+
+    out=$("$WP" --cost --watts 65 --hours 8 --price 0.30 --json); rc=$?
+    assert_exit "cost json exits 0" 0 "$rc"
+    got=$(printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); print(d["kwh_year"], d["cost_year"], d["source"])' 2>/dev/null)
+    assert_eq "cost json carries the numbers and the source" "$got" "189.8 56.94 from --watts (a label rating is a maximum, not a draw)"
+
+    out=$("$WP" --cost --watts 5 2>&1); rc=$?
+    assert_exit "a missing price is a usage error" 3 "$rc"
+    assert_contains "the missing price is explained" "$out" "no electricity price"
+
+    cat > "$WORK/cost.conf" <<'EOF'
+WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH=300
+WATTPULSE_CURRENCY=EUR
+EOF
+    out=$("$WP" --cost --watts 8 --hours 24 -c "$WORK/cost.conf"); rc=$?
+    assert_exit "the price can come from the config" 0 "$rc"
+    assert_contains "the config price is used" "$out" "21.02 EUR per year"
+
+    out=$("$WP" --cost --watts 65 --hours 25 --price 0.30 2>&1); rc=$?
+    assert_exit "more than 24 hours a day is rejected" 3 "$rc"
+
+    out=$("$WP" --cost --watts 65 --hours 8 --price 0.30 --efficiency 0 2>&1); rc=$?
+    assert_exit "zero efficiency is rejected" 3 "$rc"
+}
+
 test_case "cli: selftest and doctor" && {
     out=$("$WP" --selftest); rc=$?
     assert_exit "selftest exits 0" 0 "$rc"
@@ -362,9 +400,9 @@ test_case "sinks: HTTP delivery against a local recorder" && {
         # assertion hardcoded " 1791", the leading digits on the day it was
         # written, so the suite went red as soon as the clock moved past them.
         if printf '%s\n' "$bodies" | grep -Eq '^wattpulse,.* [0-9]{19}$'; then
-            ok "influxdb line uses nanosecond precision"
+            pass "influxdb line uses nanosecond precision"
         else
-            no "influxdb line uses nanosecond precision" "no 19 digit timestamp in a wattpulse line"
+            fail "influxdb line uses nanosecond precision" "no 19 digit timestamp in a wattpulse line"
         fi
         assert_not_contains "influxdb fields do not leak to the sink log" \
             "$(cat "$WORK/plugins.log")" "voltage_v=4.600"

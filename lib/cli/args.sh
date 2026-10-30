@@ -49,6 +49,26 @@ parse_args() {
             --track-charge) TRACK_CHARGE=true ;;
             --no-history) HISTORY_REQUESTED=false; HISTORY_FILE=/dev/null ;;
             --explain) EXPLAIN_ONLY=true ;;
+            --cost) COST_MODE=true ;;
+            --watts) need_value "$1" "${2:-}"
+                [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage_error "--watts needs a number of watts"
+                COST_WATTS=$2; shift ;;
+            --hours) need_value "$1" "${2:-}"
+                [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage_error "--hours needs a number of hours per day"
+                (( $(pct_bp "$2") <= 2400 )) || usage_error "--hours must be between 0 and 24"
+                COST_HOURS=$2; shift ;;
+            --year-days) need_value "$1" "${2:-}"
+                is_uint "$2" || usage_error "--year-days needs a whole number of days"
+                (( $2 >= 1 && $2 <= 366 )) || usage_error "--year-days must be between 1 and 366"
+                COST_YEAR_DAYS=$2; shift ;;
+            --price) need_value "$1" "${2:-}"
+                [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage_error "--price needs a price per kWh"
+                COST_PRICE=$2; shift ;;
+            --efficiency) need_value "$1" "${2:-}"
+                [[ $2 =~ ^[0-9]+(\.[0-9]+)?$ ]] || usage_error "--efficiency needs a percentage"
+                (( $(pct_bp "$2") > 0 && $(pct_bp "$2") <= 10000 )) \
+                    || usage_error "--efficiency must be greater than 0 and at most 100"
+                COST_EFFICIENCY=$2; shift ;;
             --report-history) REPORT_HISTORY=true ;;
             --tag) need_value "$1" "${2:-}"; HISTORY_TAG=$2; shift ;;
             --compare) need_value "$1" "${2:-}"; COMPARE_TAGS=$2; shift ;;
@@ -56,7 +76,7 @@ parse_args() {
             --days) need_value "$1" "${2:-}"
                 is_uint "$2" || usage_error "--days needs a whole number"
                 HISTORY_DAYS=$2; shift ;;
-            --json|-j) DOCTOR_JSON=true ;;
+            --json|-j) DOCTOR_JSON=true; COST_JSON=true ;;
             --no-color) USE_COLOR=false; NO_COLOR=1 ;;
             --quiet) SHOW_DASHBOARD=false ;;
             --plugins) need_value "$1" "${2:-}"
@@ -126,6 +146,10 @@ validate_config() {
     [[ $WATTPULSE_HEALTH_WARN_PCT =~ ^[0-9]+(\.[0-9]+)?$ ]] || die "WATTPULSE_HEALTH_WARN_PCT must be a number"
     if [[ -n $WATTPULSE_NOMINAL_V ]] && ! [[ $WATTPULSE_NOMINAL_V =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
         die "WATTPULSE_NOMINAL_V must be a number"
+    fi
+    if [[ -n ${WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH:-} ]]; then
+        is_uint "$WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH" \
+            || die "WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH must be a whole number of thousandths"
     fi
     if [[ -n $PLUGIN_LIST ]] && [[ $PLUGIN_LIST == *,* ]]; then
         PLUGIN_LIST=${PLUGIN_LIST//,/ }

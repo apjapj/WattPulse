@@ -59,6 +59,15 @@ DIAGNOSIS AND SETUP:
       --probe            Hardware profile as JSON, for comparing a fleet.
       --test-sink NAME   Send a synthetic fault to one sink and report delivery.
 
+RUNNING COST:
+      --cost             Estimate what running a device costs per day, month and
+                         year. Works with a sticker value, no hardware needed.
+      --watts W          Draw for --cost. Default: this machine, measured now.
+      --hours H          Hours per day the device runs (default 24).
+      --year-days D      Days per year it runs (default 365).
+      --price P          Price per kWh, in your currency.
+      --efficiency PCT   Adapter efficiency, so cost uses the wall draw.
+
 EXTERNAL MONITORING:
       --plugins "A B"    Enable sinks by name, for example: "influxdb ntfy".
       --plugin-dir DIR   Extra directory searched for sinks.
@@ -68,7 +77,7 @@ EXTERNAL MONITORING:
 DIAGNOSTICS:
       --doctor           Report hardware, readers, tools, config and sink status.
       --selftest         Run internal arithmetic and parsing checks.
-      -j, --json         With --doctor, print the same report as JSON.
+      -j, --json         With --doctor or --cost, print JSON.
 
 VOLTAGE "FLOOR" REFERENCE:
   Model                Typical Full | Critical Floor | Recommended

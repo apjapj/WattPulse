@@ -274,7 +274,7 @@ if [[ -r $WORK/textfile/wattpulse.prom ]]; then ok "the metrics file is written"
 metrics=$(cat "$WORK/textfile/wattpulse.prom" 2>/dev/null)
 assert_contains "voltage is exposed" "$metrics" "wattpulse_voltage_v{"
 assert_contains "overall sag is exposed" "$metrics" "wattpulse_sag_pct{"
-assert_not_contains "no load test means no loaded sag metric" "$metrics" "wattpulse_sag_loaded_pct{"
+assert_missing "no load test means no loaded sag metric" "$metrics" "wattpulse_sag_loaded_pct{"
 assert_contains "capacity is exposed" "$metrics" "wattpulse_health_pct{"
 assert_contains "the host is a label" "$metrics" 'host="'
 assert_contains "there is a help-free value for each metric" "$metrics" "} "

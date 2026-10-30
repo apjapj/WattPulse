@@ -68,6 +68,12 @@ WATTPULSE_CAPACITY_COST_MILLI_PER_WH="${WATTPULSE_CAPACITY_COST_MILLI_PER_WH:-35
 WATTPULSE_CHARGE_STALL_SAMPLES="${WATTPULSE_CHARGE_STALL_SAMPLES:-3}"
 # USB-C renegotiations in one session before the dock or cable is called flaky.
 WATTPULSE_PD_FLAP_MAX="${WATTPULSE_PD_FLAP_MAX:-4}"
+# Electricity price, in thousandths of your currency per kWh, so 300 means
+# 0.300 per kWh. Empty by default because a wrong tariff is worse than none.
+WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH="${WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH:-}"
+# Optional label appended to cost figures, such as EUR or PLN. The number is
+# never converted or formatted for a locale, so the label is all the context.
+WATTPULSE_CURRENCY="${WATTPULSE_CURRENCY:-}"
 
 # Exit codes, documented in README.md.
 readonly EXIT_OK=0
@@ -96,6 +102,13 @@ HISTORY_FILE=""
 HISTORY_REQUESTED=false
 DOCTOR_JSON=false
 EXPLAIN_ONLY=false
+COST_MODE=false
+COST_JSON=false
+COST_WATTS=""
+COST_HOURS=24
+COST_YEAR_DAYS=365
+COST_PRICE=""
+COST_EFFICIENCY=""
 TEST_SINK=""
 REPORT_HISTORY=false
 HISTORY_TAG=""

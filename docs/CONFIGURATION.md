@@ -100,7 +100,13 @@ Two more settings belong to the same group:
 | Key | Default | Notes |
 | :--- | :--- | :--- |
 | `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | `350` | Price of a replacement watt hour, in thousandths, so the default is 0.35 per watt hour. Set it to 0 to stop putting a money figure on the wear |
+| `WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH` | empty | Electricity price in thousandths per kWh, so `300` means 0.300. Used by `--cost`; there is no default because a wrong tariff is worse than none |
+| `WATTPULSE_CURRENCY` | empty | Label appended to `--cost` figures, for example `EUR` or `PLN`. The number itself is not locale formatted |
 | `WATTPULSE_PD_FLAP_MAX` | `4` | Voltage renegotiations on a USB source before the link is called unstable |
+
+The replacement cost and the electricity price are separate on purpose: one prices the wear in the
+pack, the other prices the energy used. A number typed into the wrong key is wrong by orders of
+magnitude, so neither has a shared default.
 
 The charge rate is read from `energy_now`, or `charge_now` on drivers that publish microamp hours,
 because it is an absolute amount and the reported percentage is too coarse to time anything with. A

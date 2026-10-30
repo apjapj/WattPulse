@@ -138,6 +138,32 @@ Print a hardware profile as JSON, for comparing a fleet of machines.
 .B \-\-test\-sink \fINAME\fR"
 Send a synthetic fault to one sink and report whether it was delivered. Proves an
 alert path works while nothing is actually wrong.
+.SS Running cost
+.TP
+.B \-\-cost
+Estimate what running a device costs per day, month and year. The arithmetic is
+pure, so it works on a machine with no readable power and on a value taken from a
+supply label.
+.TP
+.B \-\-watts \fIW\fR"
+Draw in watts for
+.BR \-\-cost .
+Without it, the current power reading from this machine is used when the hardware
+publishes one.
+.TP
+.B \-\-hours \fIH\fR"
+Hours per day the device runs, between 0 and 24. Default 24.
+.TP
+.B \-\-year\-days \fID\fR"
+Days per year it runs, between 1 and 366. Default 365.
+.TP
+.B \-\-price \fIP\fR"
+Electricity price per kWh, in your currency. Falls back to
+.BR WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH .
+.TP
+.B \-\-efficiency \fIPCT\fR"
+Adapter efficiency, so energy and cost use the wall draw rather than the
+device-side draw.
 .SS External monitoring
 .TP
 .B \-\-plugins " \fIA B\fR"
@@ -166,8 +192,10 @@ Run internal arithmetic, JSON and verdict checks. Needs no hardware.
 .TP
 .BR \-j ", " \-\-json
 With
-.BR \-\-doctor ,
-print the same report as JSON.
+.B \-\-doctor
+or
+.BR \-\-cost ,
+print the report as JSON.
 .SH VERDICT CAUSES
 The
 .B verdict_cause

@@ -22,7 +22,9 @@ Current version: **v4.11.0**. Release notes are in [docs/HISTORY.md](docs/HISTOR
 
 **Start here:** [Quick start](#quick-start) | [What the verdict means](#what-the-verdict-means) |
 [Use cases](#use-cases) | [Run it in the background](#running-it-in-the-background) |
-[Exit codes](#exit-codes) | [Configuration](#configuration)
+[Reading a power supply label](#reading-a-power-supply-label) |
+[What it costs to run](#what-it-costs-to-run) | [Exit codes](#exit-codes) |
+[Configuration](#configuration)
 
 ## Quick start
 
@@ -56,6 +58,8 @@ explained in plain English, without a load test, run `./wattpulse.sh --explain`.
   the percentage looks small.
 - **Explains itself.** `--explain` turns `adapter_undersized` into "the adapter cannot supply what the
   machine asks for under load", plus what to try next.
+- **Prices the run.** `--cost` turns watts from a label or a reading into energy and money per day,
+  month and year, with an optional adapter efficiency for the wall draw.
 - **Reports somewhere.** JSON on stdout, a JSONL stream, a JSON report, a Prometheus text file, or a
   push to one of eleven sinks.
 - **Cleans up.** The load test, the journal follower and any screen saver changes are undone on every
@@ -93,36 +97,171 @@ Power diagnostics has its own vocabulary. These are the terms this documentation
 
 | Term | Meaning |
 | :--- | :--- |
-| **Rail** | The voltage line a component runs on: the battery pack, a USB-C supply, or a motherboard rail. |
-| **Nominal** | The voltage the rail is supposed to be, such as 12.6 V for a laptop battery or 5 V for a Pi. |
-| **Floor** | The absolute minimum for the rail. Below it the hardware considers the voltage a fault, regardless of percentages. |
-| **Sag** | A temporary drop caused by load. "Loaded sag" is measured from the idle rail to the lowest reading while the CPU is busy. |
-| **Idle sample** | A reading taken while WattPulse's own load test is not running. Other work on the machine may still be happening. |
-| **Under load** | A reading taken while WattPulse's `stress-ng` load test is running. |
-| **Brownout** | The general verdict for a supply that cannot hold voltage. It is a symptom; the cause says which kind. |
-| **Ripple** | Short term noise on the rail: the standard deviation of the readings, as a percentage of their mean. |
-| **Capacity / health** | Full charge as a percentage of the pack's design capacity. Below 80% is treated as worn. |
+| **Adapter / power supply** | The brick or USB-C source that turns mains AC into the DC the machine needs. Its label says what it can supply, not what it uses. |
 | **Adapter rating** | The wattage the driver reports for the supply, usually its maximum voltage times its maximum current. |
-| **Throttling** | The CPU lowering its clock because of heat, a power limit, or an explicit cap. Context for a sag reading. |
-| **PD renegotiation** | USB-C Power Delivery re-asking the charger for a different voltage. Repeated renegotiation is `pd_flapping`. |
-| **Mains / on battery** | Whether the machine is running from the wall supply or from a UPS battery. |
-| **Sink** | Any destination a reading is sent to: a database, a chat webhook, Home Assistant, a shell command. |
-| **Payload** | The flat JSON object every sink receives. Its fields are listed under [JSON fields](#json-fields). |
+| **Ampere / current (A)** | The rate of charge flow. A supply's current rating is a maximum; the device draws what it needs. |
+| **Brownout** | The general verdict for a supply that cannot hold voltage. It is a symptom; the cause says which kind. |
+| **Capacity / health** | Full charge as a percentage of the pack's design capacity. Below 80% is treated as worn. |
+| **Efficiency** | DC output divided by AC input, as a percentage. The difference becomes heat. A 90% adapter delivering 65 W draws about 72 W from the wall. |
+| **Energy (Wh, kWh)** | Power over time. Wh = W × h, and 1 kWh = 1000 Wh. Meters and bills count energy, not watts alone. |
+| **Exit code** | The number a program returns. 0 is success; WattPulse uses 1, 2 and 3 for its verdicts. |
+| **Floor** | The absolute minimum for the rail. Below it the hardware considers the voltage a fault, regardless of percentages. |
+| **Home Assistant** | A home automation hub. WattPulse can publish sensors to it over MQTT or its state API. |
+| **hwmon** | The kernel's hardware monitoring subsystem. Motherboard rails and temperatures appear under `/sys/class/hwmon`. |
+| **Idle sample** | A reading taken while WattPulse's own load test is not running. Other work on the machine may still be happening. |
+| **InfluxDB / Grafana** | A time series database and the dashboard tool usually pointed at it. |
 | **JSONL** | One JSON object per line, one line per sample. Easy to append and to process later. |
-| **Textfile collector** | A directory `node_exporter` reads `.prom` files from. It lets a tool publish Prometheus metrics without running a server. |
+| **Load** | The work the machine asks the supply to do. In WattPulse, "under load" means the built-in stress test was running, not merely that some program was busy. |
+| **Mains / on battery** | Whether the machine is running from the wall supply or from a UPS battery. |
+| **Nameplate** | The printed label on a supply, listing input and output voltage, current, wattage and safety marks. See [Reading a power supply label](#reading-a-power-supply-label). |
+| **Nominal** | The voltage the rail is supposed to be, such as 12.6 V for a laptop battery or 5 V for a Pi. |
+| **NUT / apcupsd** | Daemons that expose a UPS. NUT is Network UPS Tools; both are read for input voltage, load and on-battery state. |
+| **Payload** | The flat JSON object every sink receives. Its fields are listed under [JSON fields](#json-fields). |
+| **PD renegotiation** | USB-C Power Delivery re-asking the charger for a different voltage. Repeated renegotiation is `pd_flapping`. |
+| **Peak / surge** | A brief draw above the continuous rating, such as disks spinning up. A supply must survive it, but the average bill is set by the continuous figure. |
+| **polkit** | The Linux service that authorizes privileged actions, used here for `journalctl`. |
+| **Power (W)** | The rate of energy use. W = V × A. A 65 W rating is a ceiling, not a constant draw. |
+| **Prometheus / node_exporter** | Prometheus scrapes metrics; node_exporter is the host agent that serves them. Its textfile collector is a directory of `.prom` files. |
+| **Rail** | The voltage line a component runs on: the battery pack, a USB-C supply, or a motherboard rail. |
+| **RAPL** | The CPU's own energy counters, used as context for package power. |
+| **Ripple** | Short term noise on the rail: the standard deviation of the readings, as a percentage of their mean. |
+| **Sag** | A temporary drop caused by load. "Loaded sag" is measured from the idle rail to the lowest reading while the CPU is busy. |
+| **Sink** | Any destination a reading is sent to: a database, a chat webhook, Home Assistant, a shell command. |
+| **sysfs** | The kernel's virtual filesystem under `/sys`, where drivers publish readings such as voltage and current. |
 | **systemd service** | A program systemd keeps running in the background and restarts if it fails. |
 | **systemd timer** | A schedule for a one-shot program, the systemd equivalent of cron. |
-| **sysfs** | The kernel's virtual filesystem under `/sys`, where drivers publish readings such as voltage and current. |
-| **hwmon** | The kernel's hardware monitoring subsystem. Motherboard rails and temperatures appear under `/sys/class/hwmon`. |
+| **Textfile collector** | A directory `node_exporter` reads `.prom` files from. It lets a tool publish Prometheus metrics without running a server. |
+| **Throttling** | The CPU lowering its clock because of heat, a power limit, or an explicit cap. Context for a sag reading. |
 | **uevent** | A small file per device that repeats its attributes, read when a value is missing from the usual sysfs file. |
+| **Under load** | A reading taken while WattPulse's `stress-ng` load test is running. |
 | **upower** | A desktop service that collects battery information over D-Bus, used when sysfs exposes no rail. |
-| **NUT / apcupsd** | Daemons that expose a UPS. NUT is Network UPS Tools; both are read for input voltage, load and on-battery state. |
-| **RAPL** | The CPU's own energy counters, used as context for package power. |
-| **Prometheus / node_exporter** | Prometheus scrapes metrics; node_exporter is the host agent that serves them. Its textfile collector is a directory of `.prom` files. |
-| **InfluxDB / Grafana** | A time series database and the dashboard tool usually pointed at it. |
-| **Home Assistant** | A home automation hub. WattPulse can publish sensors to it over MQTT or its state API. |
-| **polkit** | The Linux service that authorizes privileged actions, used here for `journalctl`. |
-| **Exit code** | The number a program returns. 0 is success; WattPulse uses 1, 2 and 3 for its verdicts. |
+| **Volt (V)** | Electrical pressure. The voltage must match the device: too low causes brownouts, too high can damage it. |
+
+## Reading a power supply label
+
+Most power problems are decided before the supply is plugged in, by whether the label matches the
+machine. A label describes **what the supply can deliver**, not what the device will use.
+
+### What the numbers mean
+
+| On the label | Meaning | What to check |
+| :--- | :--- | :--- |
+| `Output 5.1V 3A` | 5.1 volts, up to 3 amperes, so 5.1 × 3 = 15.3 W maximum | The voltage must match the device. The current rating must be at least what the device asks for. |
+| `Output 20V 3.25A 65W` | A USB-C PD profile, 65 W at 20 V | The wattage is the maximum on the highest profile, not a constant draw. |
+| `Input 100-240V~ 50/60Hz 1.5A` | The mains side | This is not the output. Do not use the input current to estimate what the device uses. |
+| `80 PLUS Gold` | An efficiency rating for an ATX supply | Higher efficiency means less heat and a little less wall power for the same output. |
+
+The arithmetic is simple:
+
+```
+watts = volts × amperes
+```
+
+### Match voltage, exceed current
+
+- **Voltage must match.** A 5 V device wants 5 V, within a small tolerance. A 12 V supply on a 5 V
+  device damages it; a 5 V supply on a 12 V device simply does not work.
+- **Current and wattage are capacity.** A device draws what it needs. A 5 V 3 A supply is not "using
+  15 W" all day; it is *able* to deliver 15 W. Buying a supply rated above the device is normal and safe.
+- **Below the requirement is where faults start.** A supply rated below the device's peak will droop
+  under load, and the machine sees a brownout, an under-voltage warning, a reboot, or a USB device that
+  disconnects.
+
+### The Pi example: why 1 A is not enough
+
+A Raspberry Pi supply marked `5V 1A` is a 5 W supply. A Pi 4 alone can ask for around 3 A at 5 V under
+load, and USB peripherals add to that. The 1 A supply may boot the board at idle and still fail the
+moment the CPU or a disk gets busy. That is the classic under-voltage case WattPulse reports as a
+`floor` or `undervoltage_flag` fault.
+
+| Machine | Supply to look for | Why |
+| :--- | :--- | :--- |
+| Raspberry Pi 4 | 5 V, 3 A (15 W), official or equivalent | Covers the board and normal USB load |
+| Raspberry Pi 5 | 5 V, 5 A (25 W), official 27 W USB-C PD supply for full USB current | A 3 A supply works but limits power to USB peripherals |
+| Laptop with USB-C charging | The wattage the machine shipped with, or higher, for example 65 W or 100 W | A lower wattage charger may charge slowly or discharge under load |
+| Mini PC or NAS with a barrel jack | Same voltage, current at or above the original | Voltage must match exactly; the current rating can be higher |
+
+Two things the label does not tell you:
+
+- **Cable quality.** At 5 V, a thin or long cable loses a surprising amount of voltage. A 3 A supply with
+  a poor cable behaves like a weaker supply. For a Pi, try a shorter, thicker cable before replacing the
+  brick.
+- **USB-C cable rating.** A 65 W charger needs a cable rated for 65 W or more. A charge-only cable may
+  negotiate a lower profile or refuse to charge at all.
+
+## What it costs to run
+
+The bill is for **energy**, not for the rating on the label. A 65 W supply that averages 20 W costs a
+third of what a 65 W continuous draw would.
+
+### The formula
+
+```
+kWh per day    = watts / 1000 × hours per day
+kWh per year   = kWh per day × days per year
+cost per year  = kWh per year × price per kWh
+```
+
+Use the measured draw when you can. `--once` reports `power_w`, and the history keeps one row a day
+with the power figure. Use the label only when the device is not available, and remember that the label
+is a maximum.
+
+### Examples
+
+At 0.30 per kWh, which you should replace with your own tariff:
+
+| Device | Draw | Schedule | kWh/year | Cost/year |
+| :--- | :--- | :--- | :--- | :--- |
+| Raspberry Pi 5, idle | 3 W | 24 h/day, 365 days | 26.28 | 7.88 |
+| Raspberry Pi 5, busy | 8 W | 24 h/day, 365 days | 70.08 | 21.02 |
+| Laptop | 30 W average | 8 h/day, 250 days | 60.00 | 18.00 |
+| NAS or mini PC | 35 W | 24 h/day, 365 days | 306.60 | 91.98 |
+| Monitor | 20 W | 4 h/day, 365 days | 29.20 | 8.76 |
+| Gaming PC | 300 W | 3 h/day, 250 days | 225.00 | 67.50 |
+
+These are **device-side** figures. The meter also sees adapter losses. At 88% efficiency, divide the
+watts by 0.88 before doing the arithmetic, or use `--efficiency 88` with the built-in calculator.
+
+### Use the calculator
+
+```bash
+# A device from its label, with no hardware needed
+./wattpulse.sh --cost --watts 65 --hours 8 --price 0.30
+
+# 24/7, with the adapter losses included
+./wattpulse.sh --cost --watts 8 --hours 24 --price 0.30 --efficiency 88
+
+# Machine readable, for a spreadsheet or a small web tool
+./wattpulse.sh --cost --watts 65 --hours 8 --price 0.30 --json
+```
+
+The output shows the draw, the schedule, the energy and the cost per day, month and year, and says
+whether the watts came from the label or a measurement. With no `--watts`, it uses this machine's
+current `power_w` when the hardware publishes one.
+
+A one-line version for a shell, if you prefer to do the arithmetic yourself:
+
+```bash
+awk -v w=8 -v h=24 -v d=365 -v p=0.30 \
+  'BEGIN { kwh=w/1000*h*d; printf "%.1f kWh, %.2f per year\n", kwh, kwh*p }'
+```
+
+Set your tariff once instead of typing it every time:
+
+```bash
+# in wattpulse.conf; 300 means 0.300 per kWh
+WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH=300
+WATTPULSE_CURRENCY=EUR
+```
+
+A few honest notes:
+
+- **Standby still counts.** A charger left plugged in with no device may draw 0.1 to 0.5 W. It is small,
+  but over 8760 hours a year it is not zero.
+- **Charging a battery is not the same as running.** Energy going into a pack is stored, not spent, and
+  a laptop's `power_w` may describe the battery side rather than the wall side.
+- **The battery replacement figure is different.** `capacity_cost` prices the wear in the pack, not the
+  electricity to run it. The two are separate numbers on purpose.
 
 ## Use cases
 
@@ -463,6 +602,12 @@ Watch which sinks are ready before you rely on them:
 | `--list-tags` | List the labels present in the history, with their row counts |
 | `--days N` | Window for `--report-history` and `--compare` (default 90) |
 | `--explain` | Plain English verdict with steps to take |
+| `--cost` | Estimate what running a device costs |
+| `--watts W` | Draw for `--cost`, usually from a label. Default: this machine, measured now |
+| `--hours H` | Hours per day the device runs (default 24) |
+| `--year-days D` | Days per year it runs (default 365) |
+| `--price P` | Electricity price per kWh, in your currency |
+| `--efficiency PCT` | Adapter efficiency, so `--cost` uses the wall draw |
 | `--probe` | Hardware profile as JSON, for comparing a fleet (same as `--doctor --json`) |
 | `--test-sink NAME` | Send a synthetic fault to one sink and report delivery |
 | `-l, --log-file` | Save a timestamped text log of the session |
@@ -475,7 +620,7 @@ Watch which sinks are ready before you rely on them:
 | `--no-plugins` | Ignore sinks from the config file and the environment |
 | `--list-plugins` | List sinks with their event subscriptions and readiness |
 | `--doctor` | Report hardware, readers, tools, config and sink status |
-| `-j, --json` | With `--doctor`, print the report as JSON |
+| `-j, --json` | With `--doctor` or `--cost`, print JSON |
 | `--selftest` | Run internal arithmetic and parsing checks |
 
 ## Diagnostic model
@@ -599,6 +744,8 @@ Common keys, all documented with comments in [wattpulse.conf.example](wattpulse.
 | `WATTPULSE_CHARGE_STALL_SAMPLES` | 3 | Samples with the charge not moving before a stall is called |
 | `WATTPULSE_PD_FLAP_MAX` | 4 | USB-C renegotiations before the link is called unstable |
 | `WATTPULSE_CAPACITY_COST_MILLI_PER_WH` | 350 | Price of a replacement watt hour, in thousandths. 0 hides the money figure |
+| `WATTPULSE_ENERGY_PRICE_MILLI_PER_KWH` | empty | Electricity price in thousandths per kWh, so 300 means 0.300 |
+| `WATTPULSE_CURRENCY` | empty | Label appended to cost figures, for example EUR or PLN |
 | `WATTPULSE_ALERT_COOLDOWN` | 900 | Seconds before the same cause may alert again |
 | `WATTPULSE_READER_ORDER` | directory order | Force which reader is tried first, for example `nut sysfs` |
 | `WATTPULSE_JOURNAL_FILTER` | see example | Words that select kernel power events |
