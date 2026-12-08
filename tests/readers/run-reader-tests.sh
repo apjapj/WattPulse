@@ -115,16 +115,39 @@ vc_case() { # vc_case <hex> <key> <expected> <description>
     assert_eq "$desc" "$(json_get "$WORK/vc.json" "$key")" "$want"
 }
 
-vc_case 0 "vcgencmd_under_voltage_now" "0" "a healthy Pi reports no under-voltage"
-vc_case 1 "vcgencmd_under_voltage_now" "1" "bit 0 is under-voltage happening now"
-vc_case 8 "vcgencmd_under_voltage_seen" "1" "bit 3 is under-voltage since boot"
+vc_case 1 "vcgencmd_under_voltage_now" "1" "bit 0 is under-voltage now"
 vc_case 2 "vcgencmd_frequency_capped_now" "1" "bit 1 is frequency capped now"
-vc_case 4 "vcgencmd_frequency_capped" "1" "bit 2 is frequency capped since boot"
-vc_case 10000 "vcgencmd_thermal_active_now" "1" "bit 16 is a thermal limit now"
-vc_case 20000 "vcgencmd_thermal_seen" "1" "bit 17 is a thermal limit since boot"
-vc_case 40000 "vcgencmd_throttled_now" "1" "bit 18 is throttled now"
-vc_case 80000 "vcgencmd_throttled_seen" "1" "bit 19 is throttled since boot"
-vc_case 100805 "vcgencmd_throttled_hex" "0x100805" "the raw bitmask is reported verbatim"
+vc_case 4 "vcgencmd_throttled_now" "1" "bit 2 is throttled now"
+vc_case 8 "vcgencmd_thermal_active_now" "1" "bit 3 is the soft temperature limit now"
+vc_case 10000 "vcgencmd_under_voltage_seen" "1" "bit 16 is under-voltage since boot"
+vc_case 20000 "vcgencmd_frequency_capped_seen" "1" "bit 17 is frequency capped since boot"
+vc_case 20000 "vcgencmd_frequency_capped" "1" "the older capped field still follows bit 17"
+vc_case 40000 "vcgencmd_throttled_seen" "1" "bit 18 is throttled since boot"
+vc_case 80000 "vcgencmd_thermal_seen" "1" "bit 19 is the soft temperature limit since boot"
+
+# vc_flags <hex> <flags expected set> <reason> <description>: every flag is
+# asserted, so a bit that leaks into a second field fails too.
+vc_flags() {
+    local hex=$1 set=" $2 " reason=$3 desc=$4 key got="" want="" value
+    vc_case "$hex" "vcgencmd_throttle_reason_now" "$reason" "$desc: reason"
+    for key in under_voltage_now frequency_capped_now throttled_now thermal_active_now \
+               under_voltage_seen frequency_capped_seen throttled_seen thermal_seen; do
+        value=0
+        [[ $set == *" $key "* ]] && value=1
+        want+="$key=$value "
+        got+="$key=$(json_get "$WORK/vc.json" "vcgencmd_$key") "
+    done
+    assert_eq "$desc: flags" "$got" "$want"
+}
+
+# A Pi 5 with no history prints a single digit.
+vc_flags 0 "" "null" "0x0, a healthy Pi"
+vc_flags 50005 "under_voltage_now throttled_now under_voltage_seen throttled_seen" \
+    "under-voltage + throttled" "0x50005, a weak supply while it happens"
+vc_flags 50000 "under_voltage_seen throttled_seen" "null" "0x50000, afterwards nothing is current"
+vc_flags 80008 "thermal_active_now thermal_seen" "thermal limit" "0x80008, the soft temperature limit"
+vc_case 00000 "vcgencmd_throttled_hex" "0x00000" "a full-width zero reads the same"
+vc_case 50005 "vcgencmd_throttled_hex" "0x50005" "the raw bitmask is reported verbatim"
 vc_case 3 "vcgencmd_throttle_reason_now" "under-voltage + frequency capped" "the reason names both causes"
 
 printf '\033[1mreader: NUT UPS on battery\033[0m\n'

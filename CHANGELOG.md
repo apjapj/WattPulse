@@ -4,6 +4,19 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.11.2
+
+### Fixed
+
+- **vcgencmd throttle bits were misread; sticky bits were reported as current.** After a
+  supply dip (`0x50000`) the Pi was reported as thermally limited and throttled now, and
+  under-voltage history was never reported. Bits 0-3 now feed the `_now` fields and
+  `vcgencmd_throttle_reason_now`; bits 16-19 feed the since-boot fields.
+
+### Added
+
+- `vcgencmd_frequency_capped_seen`. `vcgencmd_frequency_capped` stays, with the same value.
+
 ## 4.11.1
 
 The shipped services could not start.

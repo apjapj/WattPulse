@@ -148,7 +148,8 @@ adapter_w         adapter rating in watts where the driver publishes it
 on_battery        true while a UPS is carrying the load
 reader context    every key the readers contributed, prefixed by reader name:
                   nut_ups_on_battery, nut_ups_runtime_s,
-                  vcgencmd_under_voltage_now, vcgencmd_throttle_reason_now,
+                  vcgencmd_under_voltage_now, vcgencmd_under_voltage_seen,
+                  vcgencmd_throttle_reason_now,
                   hwmon_rail_in0_uv, hwmon_rail_label,
                   cpufreq_cpu_governor, cpufreq_cpu_ceiling_khz and so on
 ```

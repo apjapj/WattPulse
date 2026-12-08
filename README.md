@@ -5,7 +5,7 @@ __        __    _   _   ____        _
   \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
    \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
 _____/\______/\/\_____/\_______/\/\/\___________/\_____
-  trust your budget power supply   v4.11.1
+  trust your budget power supply   v4.11.2
 ```
 
 WattPulse is a power diagnostic for Linux laptops, single board computers, desktops and UPS-backed
@@ -17,7 +17,7 @@ You can run it interactively in a terminal, as a one-shot check from cron, or co
 background under systemd. It is pure bash, needs no `bc`, and can report to InfluxDB, Prometheus, Home
 Assistant, MQTT, ntfy, Slack, Discord and more.
 
-Current version: **v4.11.1**. Release notes are in [docs/HISTORY.md](docs/HISTORY.md) and
+Current version: **v4.11.2**. Release notes are in [docs/HISTORY.md](docs/HISTORY.md) and
 [CHANGELOG.md](CHANGELOG.md).
 
 **Start here:** [Quick start](#quick-start) | [What the verdict means](#what-the-verdict-means) |
@@ -531,7 +531,7 @@ The live dashboard on a healthy machine, redrawn every interval:
 
 ```
 ==========================================================================
-             _/\/\_/\_ WattPulse v4.11.1  DIAGNOSTIC DASHBOARD
+             _/\/\_/\_ WattPulse v4.11.2  DIAGNOSTIC DASHBOARD
   STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
 ==========================================================================
 SUPPLY:        BAT0 (sysfs)
@@ -754,6 +754,9 @@ Readers add their own context keys between `stressed` and `adapter_w`, prefixed 
 example `cpufreq_cpu_governor`, `nut_ups_on_battery` or `vcgencmd_under_voltage_now`. Numbers are real JSON
 numbers and anything a machine cannot report is `null`. `sag_loaded_pct` is `null` when no sample was
 taken under load, and `samples_load` is the count that says which rows carry a measurement.
+
+On a Raspberry Pi, the `vcgencmd_*_now` fields describe this moment and the `vcgencmd_*_seen` fields
+mean it has happened since boot, which stays set until a reboot.
 
 Events are `session_start`, `sample`, `threshold_breach`, `fault`, `recovered` and `session_end`. Each
 verdict cause that alerts sends its own `threshold_breach`, labelled with the cause.

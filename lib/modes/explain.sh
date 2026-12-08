@@ -161,6 +161,7 @@ explain() {
             printf '    1. 5V 3A supply, and a cable that is not a thin charge cable.\n'
             printf '    2. vcgencmd get_throttled shows the sticky flags; the "has happened" bits\n'
             printf '       stay set until reboot, so read the "now" ones.\n'
+            printf '       0x50005 is happening now; 0x50000 happened earlier.\n'
             ;;
         mains_unstable)
             printf '    The UPS is carrying the load, so the mains input is not holding. On a\n'

@@ -7,16 +7,14 @@
 # this is the only power signal available, and it is the one the Pi's own
 # under-voltage warning uses.
 #
-# vcgencmd get_throttled prints a hex bitmask. The bits, from the firmware:
+# vcgencmd get_throttled prints a hex bitmask. From the Raspberry Pi documentation
+# (computers/os.html, "get_throttled"):
 #
-#   0  under-voltage, currently happening
-#   1  frequency capped, currently happening
-#   2  frequency capped, has happened since boot
-#   3  under-voltage, has happened since boot
-#   16 thermal limit active
-#   17 thermal limit has happened since boot
-#   18 throttled, currently happening
-#   19 throttled, has happened since boot
+#   bit  now                            bit  has occurred since boot
+#   0    under-voltage detected         16   under-voltage
+#   1    ARM frequency capped           17   ARM frequency capping
+#   2    throttled                      18   throttling
+#   3    soft temperature limit active  19   soft temperature limit
 #
 # This is context, never the primary rail: the bits describe a symptom the
 # firmware already measured, not a voltage to compare against a floor.
@@ -63,20 +61,22 @@ reader_vcgencmd_read() {
     bits=$(( 16#$raw ))
 
     wp_ctx throttled_hex "$(printf '0x%05X' "$bits")"
-    wp_ctx under_voltage_now    "$( (( bits & 1 ))       && echo 1 || echo 0 )"
-    wp_ctx frequency_capped_now "$( (( bits & 2 ))       && echo 1 || echo 0 )"
-    wp_ctx frequency_capped     "$( (( bits & 4 ))       && echo 1 || echo 0 )"
-    wp_ctx under_voltage_seen   "$( (( bits & 8 ))       && echo 1 || echo 0 )"
-    wp_ctx thermal_active_now   "$( (( bits & 65536 ))   && echo 1 || echo 0 )"
-    wp_ctx thermal_seen         "$( (( bits & 131072 ))  && echo 1 || echo 0 )"
-    wp_ctx throttled_now        "$( (( bits & 262144 ))  && echo 1 || echo 0 )"
-    wp_ctx throttled_seen       "$( (( bits & 524288 ))  && echo 1 || echo 0 )"
-
+    # Bits 0-3 are the state at this moment. Bits 16-19 are history and stay set
+    # until reboot, so they must never feed a "now" field or the reason string.
+    # frequency_capped is the older name of frequency_capped_seen.
+    local entry key bit
+    for entry in under_voltage_now:0 frequency_capped_now:1 throttled_now:2 thermal_active_now:3 \
+                 under_voltage_seen:16 frequency_capped:17 frequency_capped_seen:17 \
+                 throttled_seen:18 thermal_seen:19; do
+        key=${entry%:*}
+        bit=${entry#*:}
+        wp_ctx "$key" "$(( (bits >> bit) & 1 ))"
+    done
     local reason=""
-    (( bits & 1 ))       && reason="under-voltage"
-    (( bits & 2 ))       && reason="${reason:+$reason + }frequency capped"
-    (( bits & 65536 ))   && reason="${reason:+$reason + }thermal limit"
-    (( bits & 262144 ))  && reason="${reason:+$reason + }throttled"
+    (( bits & 0x1 )) && reason="under-voltage"
+    (( bits & 0x2 )) && reason="${reason:+$reason + }frequency capped"
+    (( bits & 0x8 )) && reason="${reason:+$reason + }thermal limit"
+    (( bits & 0x4 )) && reason="${reason:+$reason + }throttled"
     wp_ctx throttle_reason_now "$reason"
     return 0
 }
