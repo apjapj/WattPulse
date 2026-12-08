@@ -205,10 +205,9 @@ publish_discovery() {
     pub "$disc_prefix/sensor/${base}_last_event/config" \
         "{\"name\":\"Last event\",\"unique_id\":\"${dev_id}_last_event\",\"state_topic\":\"$topic/state\",\"value_template\":\"{{ value_json.state_reason }}\",\"icon\":\"mdi:message-alert\",\"availability_topic\":\"$topic/availability\",\"payload_available\":\"online\",\"payload_not_available\":\"offline\"$expire,\"device\":{\"identifiers\":[\"$dev_id\"],\"name\":\"WattPulse $host\",\"manufacturer\":\"WattPulse\",\"model\":\"power monitor\"}}"
 
-    # The last will is what makes a dead machine show as unavailable rather than
-    # frozen at its last healthy value. Registered once, and retained like the
-    # state, or a subscriber that connects after the machine dies still reads
-    # "online" from the broker.
+    # A last will, retained like the state. It does not detect a dead machine:
+    # the broker discards a will when the client disconnects cleanly, which
+    # mosquitto_pub always does. WATTPULSE_MQTT_EXPIRE_AFTER is what does.
     local -a will_retain=()
     (( retain != 0 )) && will_retain=(--will-retain)
     mosquitto_pub "${args[@]}" "${retain_arg[@]}" \

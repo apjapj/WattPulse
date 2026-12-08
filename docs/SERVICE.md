@@ -16,6 +16,31 @@ This page covers the three shipped ways to run it without a terminal open. The s
 The two continuous units are alternatives. Enabling both is possible but pointless: they read the same
 hardware and write the same metric file, so they would race each other.
 
+## Known problem: the units need HOME
+
+In 4.11.0 the script uses `$HOME` to work out default file paths and stops with `HOME: unbound variable`
+when it is unset. systemd only sets `HOME` for units that have `User=`, and the shipped units have none, so
+they fail as soon as they start. A drop-in fixes it without editing the unit files. Create one for each unit
+you enable, here for `wattpulse.service`:
+
+```bash
+sudo systemctl edit wattpulse.service
+```
+
+```ini
+[Service]
+Environment=HOME=/var/lib/wattpulse
+Environment=WATTPULSE_HISTORY=/var/lib/wattpulse/history.csv
+Environment=WATTPULSE_CHARGE_STATE=/var/lib/wattpulse/charge.state
+Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
+StateDirectory=wattpulse
+```
+
+The other lines matter too. `ProtectHome=read-only` stops a history file under a home directory from being
+written, `wattpulse-check.service` and `wattpulse-metrics.service` do not name a config file themselves, and
+`StateDirectory=` creates `/var/lib/wattpulse` so the sandbox can mount it. Where a unit writes the
+Prometheus file, `/var/lib/node_exporter/textfile_collector` must already exist.
+
 ## Install
 
 ```bash
@@ -82,8 +107,8 @@ rather than in the unit, so an upgrade can replace the unit file cleanly.
 | Path | Written by | Notes |
 | :--- | :--- | :--- |
 | `/var/lib/wattpulse/samples.jsonl` | `wattpulse.service` | Grows without bound. Add a logrotate rule, or remove `--jsonl`. |
-| `/var/lib/wattpulse/history.csv` | `--history` | One row per day per tag, so it stays small. |
-| `/var/lib/node_exporter/textfile_collector/wattpulse.prom` | `--metrics` | Replaced atomically on every sample. `node_exporter` handles staleness by mtime. |
+| `/var/lib/wattpulse/history.csv` | `--history`, with the drop-in above | One row per day per tag, so it stays small. The default without it is under `$HOME/.local/state`. |
+| `/var/lib/node_exporter/textfile_collector/wattpulse.prom` | `--metrics` | Replaced atomically on every sample. `node_exporter` keeps serving a stale file, so alert on its mtime. |
 | `/etc/wattpulse.conf` | you | Credentials. Mode 0600. |
 
 A minimal rotation rule, if you keep the JSONL stream:
@@ -159,24 +184,20 @@ The verdict and history row still work without a sink.
 
 ## Journal privileges
 
-Following the kernel journal needs read access to the system journal. The shipped `wattpulse.service`
-runs `journalctl` through `sudo`, so it needs either a passwordless sudo rule for that command or a
-polkit rule. The unit deliberately sets `NoNewPrivileges=false` for that one reason. If no privilege is
-available, WattPulse warns, disables event capture and continues with the voltage checks.
+Following the kernel journal needs read access to the system journal. The shipped units do not set
+`User=`, so they run as root, and WattPulse then calls `journalctl` directly with no `sudo` rule needed.
+(`wattpulse.service` sets `NoNewPrivileges=false`; as root you can change it to `true`.)
 
-On a machine where the user journal is readable, set this in `/etc/wattpulse.conf`:
-
-```bash
-WATTPULSE_JOURNAL_SUDO=
-```
-
-Then `NoNewPrivileges=true` can stay on, which is the safer arrangement. Without either arrangement, run
-with `--no-journal`: voltage and hardware checks still work, and kernel events are simply not counted.
+If you run it as a dedicated account instead, give that account journal access, for example through the
+`systemd-journal` group, and set `WATTPULSE_JOURNAL_SUDO=` empty in its configuration. Without that, the
+default for a non-root user is `sudo`, and a service has no terminal to answer its prompt. Or run with
+`--no-journal`: voltage and hardware checks still work, and kernel events are simply not counted.
 
 ## Configuration
 
-The units read `/etc/wattpulse.conf` (`WATTPULSE_CONFIG`). Keep credentials there with mode 0600, never
-in the unit file, which is world readable.
+`wattpulse.service` names `/etc/wattpulse.conf` through `WATTPULSE_CONFIG`; add the same line to the other
+two with the drop-in above. Keep credentials there with mode 0600, never in a unit file, which is world
+readable.
 
 ```bash
 sudo install -m 0600 -o root -g root wattpulse.conf.example /etc/wattpulse.conf
@@ -203,7 +224,7 @@ explicit path if you want to read it.
 systemctl status wattpulse.service
 ./wattpulse.sh --doctor
 ./wattpulse.sh --list-plugins
-sudo -u "$(id -un)" ./wattpulse.sh --test-sink ntfy
+sudo wattpulse -c /etc/wattpulse.conf --test-sink ntfy
 ```
 
 `--doctor` shows which reader answered, whether the journal is being followed and which sinks are
@@ -214,7 +235,7 @@ To watch a live sample without attaching to the service:
 
 ```bash
 journalctl -u wattpulse.service -n 5 --no-pager
-node_exporter   # then curl http://localhost:9100/metrics | grep wattpulse
+curl -s http://localhost:9100/metrics | grep wattpulse   # needs node_exporter running
 ```
 
 ## A custom unit
@@ -232,6 +253,7 @@ ExecStart=/usr/local/bin/wattpulse --quiet -t 0 -i 5 \
   --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom \
   --no-history --no-journal
 Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
+Environment=HOME=/var/lib/wattpulse
 Restart=on-failure
 RestartSec=30
 NoNewPrivileges=true
@@ -261,7 +283,8 @@ Keep the points the shipped unit makes:
 | :--- | :--- |
 | Unit exits 3 immediately | `--once` by hand. The machine may publish no voltage, or the config path is wrong. |
 | No metrics in Prometheus | Is `node_exporter` running with the same textfile directory? Is the `.prom` file being updated? |
-| Journal shows `sudo` errors | The polkit rule is missing, or set `WATTPULSE_JOURNAL_SUDO=` and use the user journal. |
+| Journal shows `sudo` errors | The unit runs as a non-root `User=`. Give it journal access and set `WATTPULSE_JOURNAL_SUDO=`. |
+| `HOME: unbound variable` | Add the [drop-in](#known-problem-the-units-need-home). |
 | Sink never fires | `--list-plugins` shows readiness. Then `--test-sink NAME` and read `WATTPULSE_PLUGIN_LOG`. |
 | Disk filling up | `/var/lib/wattpulse/samples.jsonl`. Add rotation or drop `--jsonl`. |
 | Unit shows failed after `systemctl stop` during a fault | The verdict is the exit code. Add `SuccessExitStatus=0 1 2` if a stop should look clean. |
@@ -271,4 +294,5 @@ Keep the points the shipped unit makes:
 There is no HTTP server and no query API. The tool writes files and pushes to sinks. If you want an
 endpoint, use `node_exporter` with the textfile collector, or one of the push sinks. That is a smaller
 surface than a listener, and it means a stopped service leaves a stale file rather than a refused
-connection, which is what `wattpulse_write_age_seconds` and the shipped alert rules are for.
+connection. The shipped alert rules catch that from `node_textfile_mtime_seconds`; see
+[CONFIGURATION.md](CONFIGURATION.md#staleness-which-node_exporter-does-not-do-for-you).

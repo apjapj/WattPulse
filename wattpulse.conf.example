@@ -178,6 +178,12 @@ WATTPULSE_HTTP_TIMEOUT=10
 #WATTPULSE_MQTT_DISCOVER=1
 #WATTPULSE_MQTT_PREFIX=homeassistant
 #WATTPULSE_MQTT_RETAIN=1
+#WATTPULSE_MQTT_USER=
+#WATTPULSE_MQTT_PASS=
+# Publish every sample, not only events.
+#WATTPULSE_MQTT_SAMPLES=1
+# Seconds of silence after which Home Assistant marks the entities unavailable.
+#WATTPULSE_MQTT_EXPIRE_AFTER=300
 
 # Healthchecks.io and Uptime Kuma push monitors.
 #WATTPULSE_HEALTHCHECKS_URL=

@@ -60,7 +60,7 @@ Each host becomes one device named `WattPulse <hostname>`:
 | :--- | :--- | :--- |
 | Supply voltage | sensor, V | |
 | Sag | sensor, % | Overall drop across the session |
-| Sag under load | sensor, % | The number that identifies a bad supply |
+| Sag under load | sensor, % | The number that identifies a bad supply. Only measured with `-s` |
 | Battery capacity | sensor, % | Full charge against design capacity |
 | Charge cycles | sensor | |
 | Power draw | sensor, W | |
@@ -70,6 +70,10 @@ Each host becomes one device named `WattPulse <hostname>`:
 | Power problem | binary sensor, `problem` | On for a `brownout` or `intermittent` verdict, off otherwise |
 | Verdict | enum sensor | `healthy`, `brownout`, `intermittent`, `unknown` |
 | Last event | sensor | The verdict's reason, in plain English |
+
+`Sag under load` needs a load test. A run without one sends no value, so on a heartbeat the sensor is
+`unknown` until a `-s` run has published, and then keeps that last measurement. Pair the heartbeat with a
+scheduled check if you want it.
 
 Only `Adapter rating` is skipped when a machine cannot report it. The others are
 always created, so on a desktop with no battery the capacity, charge and cycle

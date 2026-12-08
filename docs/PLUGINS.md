@@ -4,6 +4,30 @@ A sink is any executable that WattPulse can call with an event and a JSON payloa
 sinks in `plugins/` are ordinary scripts and double as worked examples, so the fastest way to write
 one is to copy the closest of them and change the last ten lines.
 
+## Bundled sinks
+
+Enable them with `--plugins` or `WATTPULSE_PLUGINS`, and prove each one with `--test-sink NAME`.
+
+| Sink | Required | Optional (default) |
+| :--- | :--- | :--- |
+| `command` | `WATTPULSE_COMMAND` | |
+| `discord` | `WATTPULSE_DISCORD_WEBHOOK` | `WATTPULSE_DISCORD_USERNAME` (WattPulse) |
+| `healthchecks` | `WATTPULSE_HEALTHCHECKS_URL` | `WATTPULSE_HEALTHCHECKS_START` (set 0 to skip the start ping) |
+| `homeassistant` | `WATTPULSE_HOMEASSISTANT_URL`, `WATTPULSE_HOMEASSISTANT_TOKEN` | `WATTPULSE_HOMEASSISTANT_ENTITY` (`sensor.wattpulse`) |
+| `influxdb` | `WATTPULSE_INFLUXDB_URL`, `WATTPULSE_INFLUXDB_TOKEN` | `WATTPULSE_INFLUXDB_ORG`, `WATTPULSE_INFLUXDB_BUCKET`, `WATTPULSE_INFLUXDB_MEASUREMENT` (all `wattpulse`) |
+| `mqtt` | `WATTPULSE_MQTT_HOST` | `WATTPULSE_MQTT_PORT` (1883), `WATTPULSE_MQTT_TOPIC`, `WATTPULSE_MQTT_USER`, `WATTPULSE_MQTT_PASS`, `WATTPULSE_MQTT_RETAIN` (1), `WATTPULSE_MQTT_DISCOVER` (1), `WATTPULSE_MQTT_PREFIX` (`homeassistant`), `WATTPULSE_MQTT_EXPIRE_AFTER` (unset) |
+| `ntfy` | `WATTPULSE_NTFY_TOPIC` | `WATTPULSE_NTFY_SERVER` (`https://ntfy.sh`), `WATTPULSE_NTFY_TOKEN`, `WATTPULSE_NTFY_PRIORITY` (4 for faults, 3 otherwise) |
+| `pushgateway` | `WATTPULSE_PUSHGATEWAY_URL` | `WATTPULSE_PUSHGATEWAY_JOB` (`wattpulse`), `WATTPULSE_PUSHGATEWAY_AUTH` |
+| `slack` | `WATTPULSE_SLACK_WEBHOOK` | |
+| `uptime-kuma` | `WATTPULSE_UPTIMEKUMA_URL` | `WATTPULSE_UPTIMEKUMA_PING` (1) |
+| `webhook` | `WATTPULSE_WEBHOOK_URL` | `WATTPULSE_WEBHOOK_AUTH`, `WATTPULSE_WEBHOOK_HEADERS` (one `Name: value` per line) |
+
+All but `healthchecks` also take a `..._SAMPLES=1` setting, such as `WATTPULSE_NTFY_SAMPLES`, to receive
+every sample and not only events.
+
+`command` receives `WATTPULSE_EVENT`, `WATTPULSE_PAYLOAD` (a path to the JSON), `WATTPULSE_VERDICT`,
+`WATTPULSE_HOST` and `WATTPULSE_VOLTAGE_V` in its environment.
+
 ## The contract
 
 ```
@@ -222,7 +246,7 @@ What it publishes, per host:
 | :--- | :--- | :--- |
 | Supply voltage | sensor, V | `state_voltage` |
 | Sag | sensor, % | `state_sag` |
-| Sag under load | sensor, % | `state_sag_loaded` |
+| Sag under load | sensor, % | `state_sag_loaded`, sent only after a load test sample |
 | Battery capacity | sensor, % | `state_health` |
 | Charge cycles | sensor | `state_cycles` |
 | Power draw | sensor, W | `state_power` |

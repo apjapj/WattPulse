@@ -74,8 +74,9 @@ claimed, and the Uptime Kuma one now reports the round-trip time it was asked fo
   retain flag was baked into the base argument list and the will registration
   sliced the last element off to remove it, which deleted the value of `-q`
   instead when retention was off. The flag is now applied per publish, and the
-  will itself is retained when retention is on, so a subscriber connecting after
-  the host dies does not still read `online`.
+  will is marked retained when retention is on. It still does not detect a dead
+  host, because `mosquitto_pub` disconnects cleanly and the will is discarded;
+  use `WATTPULSE_MQTT_EXPIRE_AFTER` for that.
 - **NUT status was matched by substring.** `OL` was found inside any driver
   specific status text; the `OB` flag is now matched as a whole word, like the
   apcaccess path already did.

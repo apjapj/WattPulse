@@ -392,10 +392,14 @@ four unit files, grouped into three ways to run it, and they answer different qu
 | `wattpulse-metrics.service` | Continuous, sample every 15 s | Metrics only, for the node_exporter textfile collector. No history, no journal, no JSONL |
 | `wattpulse-check.service` + `.timer` | One shot, weekly at 04:23 | The under-load diagnosis that a quiet background sampler cannot make |
 
+> **Known problem in 4.11.0:** the shipped units do not start as written, because systemd sets no `HOME`
+> for them and the script needs one. Apply the
+> [drop-in in docs/SERVICE.md](docs/SERVICE.md#known-problem-the-units-need-home) after installing.
+
 ### Install and enable
 
 ```bash
-sudo make install          # program, libraries, man page, shell completion
+sudo make install          # program, libraries, man page, documentation
 sudo make install-units    # copies the units and reloads systemd
 sudo systemctl enable --now wattpulse.service
 sudo systemctl enable --now wattpulse-check.timer
@@ -420,10 +424,10 @@ instead of `wattpulse.service` if all you want is Prometheus metrics.
 1. **The JSONL file grows without bound.** The shipped unit appends to
    `/var/lib/wattpulse/samples.jsonl` and nothing rotates it. Add a logrotate rule, or drop `--jsonl`
    if you only consume the metrics file.
-2. **Following the journal needs privilege.** The unit runs `journalctl` through `sudo`, so it needs a
-   passwordless sudo rule or a polkit rule for that command. Without one, event capture is disabled
-   with a warning and the voltage checks still run. On a machine whose user journal is readable, set
-   `WATTPULSE_JOURNAL_SUDO=` in `/etc/wattpulse.conf` and no elevation is needed.
+2. **Following the journal needs privilege.** The shipped unit runs as root, which can read the journal
+   without `sudo`. If you give it a `User=` of its own, that account needs journal access (for example the
+   `systemd-journal` group) and `WATTPULSE_JOURNAL_SUDO=` set empty. Without access, event capture is
+   lost and the voltage checks still run.
 
 Full details, the hardening choices, logs, custom units and failure modes are in
 [docs/SERVICE.md](docs/SERVICE.md).
@@ -455,8 +459,9 @@ cd WattPulse
 ./wattpulse.sh --doctor
 ```
 
-`make install` puts the tool, its libraries, the man page and the shell completion under `PREFIX`
+`make install` puts the tool, its libraries, the sinks, the man page and the documentation under `PREFIX`
 (default `/usr/local`). `make install-units` adds the systemd units. `make help` lists every target.
+Shell completion is not installed; to use it, source `packaging/completions/wattpulse.bash`.
 
 ## Usage
 
@@ -640,25 +645,25 @@ Watch which sinks are ready before you rely on them:
 
 ## Diagnostic model
 
-WattPulse checks these in order. The first that applies sets the verdict and its cause, so the reason
-a session is called a fault is the most urgent thing that is actually wrong.
+WattPulse checks these from the most urgent down. The first that applies sets the verdict and its cause,
+so the reason a session is called a fault is the most urgent thing that is actually wrong.
 
-1. **Voltage sag.** The drop under load relative to the idle rail. Sag at or above
-   `WATTPULSE_SAG_WARN_PCT` (15% by default) is a brownout: the adapter or the cells cannot hold their
-   voltage under load. Only a session that took a sample under load can be judged this way; without one
-   the figure is reported as not measured and no sag verdict is made.
-2. **Connection events.** When sag stays low but the kernel logs power state changes while all OS idle
-   dimming is suspended, the fault is physical: dirty or bent connector pins, a cracked cable, or a
-   failing DC port.
-3. **Capacity.** Measured full charge against design capacity below `WATTPULSE_HEALTH_WARN_PCT` (80%)
-   points at the cells rather than the adapter.
-4. **Critical floor.** Voltage under the absolute floor of the rail is a fault regardless of percentage,
-   which is what the Raspberry Pi under-voltage detector reports.
-5. **The charger and the pack.** An adapter that cannot keep up (still discharging on mains under load, or
-   drawing more than it is rated for), a pack that will not take a charge, and a USB-C source that keeps
-   renegotiating are each reported by name rather than as a generic brownout.
-6. **Rail noise.** Ripple above `WATTPULSE_RIPPLE_WARN_PCT` of the mean voltage, which is what a supply with
-   drying capacitors shows while its average still looks fine.
+| Order | Cause | Check |
+| :--- | :--- | :--- |
+| 1 | `mains_unstable` | A UPS is on battery |
+| 2 | `undervoltage_flag` | The firmware reports under-voltage right now |
+| 3 | `floor` | Voltage is under the absolute floor of the rail, whatever the percentage says |
+| 4 | `capacity` | Full charge against design capacity is below `WATTPULSE_HEALTH_WARN_PCT` (80%) |
+| 5 | `adapter_undersized` | Drawing more than the adapter is rated for, or still discharging on mains under load |
+| 6 | `charge_stalled` | On mains and charging, but the charge has not moved under load |
+| 7 | `pd_flapping` | A USB-C source renegotiated `WATTPULSE_PD_FLAP_MAX` times or more |
+| 8 | `ripple` | Noise above `WATTPULSE_RIPPLE_WARN_PCT` of the mean voltage |
+| 9 | `sag` | The drop under load from the idle rail reaches `WATTPULSE_SAG_WARN_PCT` (15%) |
+| 10 | `connection` | The kernel logged connection or under-voltage events and nothing above applies |
+
+Sag is only judged when a sample was taken under load. Without one the figure is reported as not measured
+and no sag verdict is made. OS idle dimming is suspended during a session, so a screen dimming by itself is
+not mistaken for a power event.
 
 ## Exit codes
 

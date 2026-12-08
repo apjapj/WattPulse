@@ -30,6 +30,7 @@ _wattpulse() {
         --explain --probe --test-sink --doctor --selftest -j --json
         --plugins --plugin-dir --no-plugins --list-plugins
         --quiet --no-color
+        --cost --watts --hours --year-days --price --efficiency
     '
 
     case "$prev" in
@@ -73,7 +74,7 @@ _wattpulse() {
             COMPREPLY=( $(compgen -f -- "$cur") )
             return
             ;;
-        -i|--interval|-t|--timer|--days|--stress-secs)
+        -i|--interval|-t|--timer|--days|--stress-secs|--watts|--hours|--year-days|--price|--efficiency)
             return
             ;;
     esac
