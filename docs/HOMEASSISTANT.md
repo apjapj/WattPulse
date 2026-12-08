@@ -92,8 +92,8 @@ host called `myhost` the device is `WattPulse myhost` and the ids look like this
 | Verdict | `sensor.wattpulse_myhost_verdict` |
 | Last event | `sensor.wattpulse_myhost_last_event` |
 
-Characters that are not letters or digits become underscores, so `ufo-1` is
-`ufo_1`. The examples on this page and the files in [homeassistant/](homeassistant/)
+Characters that are not letters or digits become underscores, so `my-host` is
+`my_host`. The examples on this page and the files in [homeassistant/](homeassistant/)
 use `myhost`; replace it, and check **Developer tools, States** if an id differs.
 
 ### Topics
