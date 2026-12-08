@@ -26,7 +26,7 @@ Version: $version
 Section: utils
 Priority: optional
 Architecture: all
-Maintainer: Piotr <maintainer@slonik.vip>
+Maintainer: Piotr Adamiak <maintainer@slonik.vip>
 Installed-Size: $installed_size
 Depends: bash, coreutils, awk
 Recommends: systemd, upower, jq, curl

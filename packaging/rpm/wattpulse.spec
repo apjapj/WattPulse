@@ -1,5 +1,5 @@
 Name:           wattpulse
-Version:        4.11.0
+Version:        4.11.1
 Release:        1%{?dist}
 Summary:        Linux power diagnostic: voltage sag, battery wear and throttle attribution
 License:        MIT
@@ -48,5 +48,8 @@ install -m 0644 packaging/systemd/*.service packaging/systemd/*.timer \
 %{_sysconfdir}/systemd/system/node_exporter-wattpulse.service
 
 %changelog
-* Fri Oct 30 2026 Piotr <maintainer@slonik.vip> - 4.11.0-1
+* Tue Dec 08 2026 Piotr Adamiak <maintainer@slonik.vip> - 4.11.1-1
+- Package the 4.11.1 checkout.
+
+* Fri Oct 30 2026 Piotr Adamiak <maintainer@slonik.vip> - 4.11.0-1
 - Package the 4.11.0 checkout.
