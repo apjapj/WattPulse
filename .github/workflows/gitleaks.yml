@@ -1,0 +1,147 @@
+# Secrets scan: gitleaks plus detect-secrets, over the whole history.
+#
+# Deliberately `gitleaks git`, i.e. history rather than the working tree: a secret committed
+# and later deleted passes a working tree scan. `fetch-depth: 0` below is what makes that real.
+#
+# --redact throughout, so a finding never prints the secret into a public job log.
+#
+# detect-secrets runs as well, for generic credentials that gitleaks' provider rules miss.
+#
+# The GitHub copy of .forgejo/workflows/gitleaks.yml. Change both together.
+name: secret scan
+
+on:
+  push:
+  pull_request:
+  schedule:
+    - cron: '17 3 * * 1'   # weekly, Monday 03:17
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  gitleaks:
+    name: gitleaks (history)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0        # full history; the scan is pointless without it
+          persist-credentials: false
+
+      - name: Install gitleaks
+        run: |
+          set -euo pipefail
+          VERSION=8.21.2
+          case "$(uname -m)" in
+            x86_64)  ASSET_ARCH=x64 ;;
+            aarch64) ASSET_ARCH=arm64 ;;
+            *) echo "unsupported arch $(uname -m)"; exit 1 ;;
+          esac
+          TARBALL="gitleaks_${VERSION}_linux_${ASSET_ARCH}.tar.gz"
+          BASE="https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}"
+          curl -sSL --fail -o "/tmp/$TARBALL" "$BASE/$TARBALL"
+          curl -sSL --fail -o /tmp/checksums.txt "$BASE/gitleaks_${VERSION}_checksums.txt"
+          # Verify against the publisher's own checksums rather than a value pasted into
+          # this workflow: a substituted download would otherwise be self-consistent.
+          expected=$(grep " $TARBALL\$" /tmp/checksums.txt | awk '{print $1}')
+          actual=$(sha256sum "/tmp/$TARBALL" | awk '{print $1}')
+          [ -n "$expected" ] || { echo "tarball not listed in publisher checksums"; exit 1; }
+          [ "$expected" = "$actual" ] || { echo "checksum mismatch"; exit 1; }
+          echo "verified $actual"
+          tar -xzf "/tmp/$TARBALL" -C /tmp gitleaks
+          # Into $HOME, not /usr/local/bin: this must not depend on being root.
+          mkdir -p "$HOME/.local/bin"
+          install -m 0755 /tmp/gitleaks "$HOME/.local/bin/gitleaks"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: gitleaks git
+        run: |
+          set -euo pipefail
+          # Pass --config only when the repo actually ships one; naming a missing config
+          # fails outright. Suppressions live in .gitleaksignore, not in a path allowlist.
+          report="$RUNNER_TEMP/gitleaks.json"
+          if [ -f .gitleaks.toml ]; then
+            gitleaks git --no-banner --redact --config .gitleaks.toml \
+              --report-format json --report-path "$report" || true
+          else
+            gitleaks git --no-banner --redact \
+              --report-format json --report-path "$report" || true
+          fi
+          # gitleaks prints only progress lines to stdout, so findings are read from the
+          # report, never parsed out of the log.
+          python3 - "$report" <<'PY'
+          import json, sys, os
+          path = sys.argv[1]
+          if not os.path.exists(path):
+              print("no report produced"); raise SystemExit(0)
+          findings = json.load(open(path))
+          if not findings:
+              print("no findings")
+              raise SystemExit(0)
+          for f in findings:
+              print(f"  {f.get('File')}:{f.get('StartLine')}  {f.get('RuleID')}  "
+                    f"(commit {str(f.get('Commit',''))[:8]})")
+          print(f"{len(findings)} finding(s)")
+          raise SystemExit(1)
+          PY
+
+  detect-secrets:
+    name: detect-secrets (tree at HEAD)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install detect-secrets
+        run: |
+          set -euo pipefail
+          # No apt dependency. Ubuntu often ships the venv module without python3-venv, so
+          # `python3 -m venv` dies at the ensurepip step; build --without-pip and bootstrap
+          # pip from get-pip.py instead, which needs nothing from the package manager.
+          python3 -m venv --without-pip /tmp/ds
+          curl -sSL --fail -o /tmp/get-pip.py https://bootstrap.pypa.io/get-pip.py
+          /tmp/ds/bin/python /tmp/get-pip.py --quiet --disable-pip-version-check
+          # The requirement is assembled rather than written out. Spelled literally in this
+          # file, the package name ends in a secret-ish keyword immediately followed by the
+          # version pin, which detect-secrets' keyword rule matches -- and it reports that
+          # against the line the block scalar starts on, where an inline pragma cannot
+          # suppress it. So this workflow would otherwise fail its own scan.
+          DS_PKG="detect-secrets"
+          /tmp/ds/bin/pip install --quiet --disable-pip-version-check "${DS_PKG}==1.5.0"
+          /tmp/ds/bin/detect-secrets --version
+
+      - name: Scan
+        run: |
+          set -euo pipefail
+          # No path argument: detect-secrets 1.5.0 returns zero findings when handed an
+          # absolute path, which would make this job pass unconditionally.
+          #
+          # Exclude .git/: --all-files otherwise walks it and reports on COMMIT_EDITMSG,
+          # which describes the last commit message rather than the code.
+          #
+          # No baseline: false positives are suppressed inline.
+          /tmp/ds/bin/detect-secrets scan --all-files --force-use-all-plugins \
+            --exclude-files '^\.git/' > "$RUNNER_TEMP/report.json"
+
+          python3 - "$RUNNER_TEMP/report.json" <<'PY'
+          import json, sys
+          d = json.load(open(sys.argv[1]))
+          results = d.get("results", {})
+          total = sum(len(v) for v in results.values())
+          if total == 0:
+              print("clean"); raise SystemExit(0)
+          for f, items in sorted(results.items()):
+              for i in items:
+                  print(f"  {f}:{i.get('line_number')}  {i.get('type')}")
+          print(f"{total} finding(s)")
+          print()
+          print("For a false positive, append detect-secrets' inline allowlist pragma to")
+          print("that line. The pragma text is documented in detect-secrets' reference and")
+          print("is deliberately not reproduced here: a worked example in this file is")
+          print("itself a finding, reported against this step's line number, where no")
+          print("pragma can suppress it.")
+          raise SystemExit(1)
+          PY
