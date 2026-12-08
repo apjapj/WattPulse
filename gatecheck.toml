@@ -1,7 +1,6 @@
-# WattPulse is internal. The defaults for bash-cli are used, so every publishing channel is
-# refused; the dry-run checks are still allowed.
+# WattPulse is public: the source is published on GitHub. The defaults for bash-cli are used.
 kind = "bash-cli"
-intent = "internal"
+intent = "public"
 
 [artifact]
 name = "WattPulse"

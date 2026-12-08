@@ -396,9 +396,9 @@ but not enabled**, and neither package has a post-install script: nothing starts
 touches the network. Dependencies are `bash`, `coreutils` and `awk` (`gawk` on RPM); `systemd`,
 `upower`, `jq` and `curl` are recommendations/suggestions, because the tool runs without them.
 
-WattPulse is internal: its `gatecheck.toml` declares `kind = "bash-cli"` and `intent = "internal"`,
-so GateCheck refuses every publishing channel while still allowing the dry-run checks. There is no
-package upload, repository publication or hosted-service step.
+WattPulse is public: its source is at <https://github.com/apjapj/WattPulse>, and `gatecheck.toml` declares
+`kind = "bash-cli"` and `intent = "public"`. The packages are built locally; nothing in the repository
+uploads them to a package registry or runs a hosted service.
 
 ## Running it in the background
 
