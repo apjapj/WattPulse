@@ -319,6 +319,10 @@ assert_eq "a second run on the same day does not add a row" "$before" "$after"
 # A month of decline, which is what drift is for. Generated with bash and date,
 # not Python: the tool ships to hosts without Python, and a test suite that needs
 # it turns a missing package into five red trend tests.
+#
+# The report only reads rows for this machine, so the rows carry the host name the
+# tool itself recorded above. A fixed name passes on one machine and nowhere else.
+trend_host=$(printf '%s' "$row" | cut -d, -f2)
 {
     printf '%s\n' 'date,host,supply,voltage_v,sag_loaded_pct,health_pct,cycles,power_w,adapter_w,verdict,verdict_cause,charge_pct,floor_breach'
     for ((i = 0; i < 40; i++)); do
@@ -326,8 +330,8 @@ assert_eq "a second run on the same day does not add a row" "$before" "$after"
         sag_bp=$(( ((12600 - v_mv) * 10000 + 6300) / 12600 ))
         health_h=$(( 7240 - i * 2 ))
         day=$(date -d "2026-08-01 + $i days" +%F)
-        printf '%s,ufo-1,BAT0,%d.%03d,%d.%02d,%d.%02d,%d,55.0,null,HEALTHY,none,84,false\n' \
-            "$day" $(( v_mv / 1000 )) $(( v_mv % 1000 )) \
+        printf '%s,%s,BAT0,%d.%03d,%d.%02d,%d.%02d,%d,55.0,null,HEALTHY,none,84,false\n' \
+            "$day" "$trend_host" $(( v_mv / 1000 )) $(( v_mv % 1000 )) \
             $(( sag_bp / 100 )) $(( sag_bp % 100 )) \
             $(( health_h / 100 )) $(( health_h % 100 )) $(( 400 + i * 2 ))
     done
