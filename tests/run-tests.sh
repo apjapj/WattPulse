@@ -612,7 +612,9 @@ test_case "processes: nothing is left running" && {
     if have stress-ng; then
         wp raspberrypi -s --stress-secs 30 -t 4 -i 1 --no-journal >/dev/null 2>&1
         sleep 1
-        left=$(pgrep -c -x stress-ng 2>/dev/null || printf '0')
+        # pgrep -c prints 0 itself and then exits 1, so a "|| printf 0" would add a second.
+        left=$(pgrep -c -x stress-ng 2>/dev/null)
+        left=${left:-0}
         assert_eq "stress-ng is stopped when the session ends" "0" "$left"
     else
         skip "stress-ng is stopped when the session ends" "stress-ng not installed"

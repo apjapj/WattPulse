@@ -54,12 +54,14 @@ jobs:
         run: |
           set -uo pipefail
           # The units name an installed binary, so it is installed first.
-          # node_exporter is not on the runner, so only that one complaint is ignored.
+          # node_exporter is not on the runner, so that complaint is ignored. So are
+          # warnings about the runner image's own units, which verify loads too.
           sudo make install >/dev/null || exit 1
           bad=0
           for unit in packaging/systemd/* packaging/node_exporter/*.service; do
             out=$(systemd-analyze verify "$unit" 2>&1 \
-              | grep -v -e "Unit .* not found" -e "node_exporter is not executable" || true)
+              | grep -v -e "Unit .* not found" -e "node_exporter is not executable" \
+                  -e "^/usr/lib/systemd/system/" || true)
             if [ -n "$out" ]; then
               echo "--- $unit"
               echo "$out" | head -5
