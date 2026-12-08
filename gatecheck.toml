@@ -1,0 +1,8 @@
+# WattPulse is internal. The defaults for bash-cli are used, so every publishing channel is
+# refused; the dry-run checks are still allowed.
+kind = "bash-cli"
+intent = "internal"
+
+[artifact]
+name = "WattPulse"
+owner = "apjapj"
