@@ -4,6 +4,26 @@ All notable changes to WattPulse are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 semantic versioning.
 
+## 4.11.1
+
+The shipped services could not start.
+
+### Fixed
+
+- **Every shipped systemd unit stopped with `HOME: unbound variable`.** A system service
+  has no `HOME` unless its unit sets `User=`, and the script assumed one. Without it,
+  history and charge state now go to `STATE_DIRECTORY`, or `/var/lib/wattpulse`, and the
+  per-user config and sink directories are not searched.
+- `wattpulse-check.service` and `wattpulse-metrics.service` did not name
+  `/etc/wattpulse.conf`, so sink credentials there were never read. The check unit also
+  now has `StateDirectory=wattpulse`, without which a fresh machine had nowhere to put
+  its history.
+- `make install` did not install the bash completion, and told you to copy the example
+  config from a path it was not installed to.
+- The completion did not know the `--cost` options.
+- The documentation now matches the code on the order of the diagnostic checks, journal
+  access for a service, the sink settings, and what the MQTT last will does not do.
+
 ## 4.11.0
 
 The sinks, checked against their own APIs: two of them could not deliver what they

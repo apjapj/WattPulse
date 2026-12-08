@@ -116,7 +116,7 @@ load_config() {
         [[ -r $CONFIG_FILE ]] || die "config file not readable: $CONFIG_FILE"
         candidate=$CONFIG_FILE
     else
-        for candidate in "${WATTPULSE_CONFIG:-}" "./wattpulse.conf" "$SELF_DIR/wattpulse.conf" "$HOME/.config/wattpulse/config"; do
+        for candidate in "${WATTPULSE_CONFIG:-}" "./wattpulse.conf" "$SELF_DIR/wattpulse.conf" "${HOME:+$HOME/.config/wattpulse/config}"; do
             [[ -n $candidate ]] || continue
             if [[ -r $candidate ]]; then break; fi
             candidate=""

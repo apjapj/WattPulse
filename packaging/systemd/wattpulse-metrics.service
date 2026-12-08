@@ -15,6 +15,7 @@ ExecStart=/usr/local/bin/wattpulse --quiet -t 0 -i 15 --metrics /var/lib/node_ex
 Restart=on-failure
 RestartSec=60
 Environment=WATTPULSE_JOURNAL_SUDO=
+Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=read-only

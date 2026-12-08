@@ -734,6 +734,30 @@ test_case "sources: no comment inside a line continuation" && {
     assert_eq "no comment sits inside a continued command" "$bad" ""
 }
 
+test_case "service: no HOME in the environment" && {
+    # A system unit without User= has no HOME. env -i is that environment.
+    bare() {
+        env -i PATH="$PATH" WATTPULSE_SYSFS_ROOT="$FIXTURES/macbook/power_supply" \
+            WATTPULSE_HWMON_ROOT="$FIXTURES/macbook/hwmon" "$@"
+    }
+    out=$(bare "$WP" --once --no-journal 2>&1)
+    assert_not_contains "a reading does not need HOME" "$out" "unbound variable"
+    assert_contains "and it is a reading" "$out" '"schema":"wattpulse/4"'
+    out=$(bare "$WP" --list-plugins 2>&1)
+    assert_not_contains "the sink search does not need HOME" "$out" "unbound variable"
+    mkdir -p "$WORK/state"
+    bare STATE_DIRECTORY="$WORK/state" "$WP" --once --no-journal --history >/dev/null 2>&1
+    if [[ -s "$WORK/state/history.csv" ]]; then
+        pass "history goes to the state directory"
+    else
+        fail "history goes to the state directory" "no $WORK/state/history.csv"
+    fi
+    for unit in "$ROOT_DIR"/packaging/systemd/*.service; do
+        assert_contains "${unit##*/} names the config file" "$(cat "$unit")" \
+            "Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf"
+    done
+}
+
 test_case "docs: version is consistent" && {
     version=$(sed -n 's/^readonly WATTPULSE_VERSION="\(.*\)"$/\1/p' "$WP" | head -1)
     header_version=$(sed -n 's/^# VERSION: \(.*\)$/\1/p' "$WP" | head -1)

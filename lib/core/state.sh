@@ -26,6 +26,15 @@ unset _wp_name
 # Defaults. Every one of these can be overridden by the environment or by a
 # config file; see wattpulse.conf.example and docs/CONFIGURATION.md.
 # ---------------------------------------------------------------------------
+# Where the tool keeps what it remembers between runs. A system service has no
+# HOME unless its unit sets User=, so that case uses the directory systemd made
+# for it, or the one the shipped units ask for.
+if [[ -n ${HOME:-} ]]; then
+    WP_STATE_DIR=$HOME/.local/state/wattpulse
+else
+    WP_STATE_DIR=${STATE_DIRECTORY:-/var/lib/wattpulse}
+    WP_STATE_DIR=${WP_STATE_DIR%%:*}
+fi
 WATTPULSE_INTERVAL="${WATTPULSE_INTERVAL:-2}"
 WATTPULSE_SYSFS_ROOT="${WATTPULSE_SYSFS_ROOT:-/sys/class/power_supply}"
 WATTPULSE_SAG_WARN_PCT="${WATTPULSE_SAG_WARN_PCT:-15.0}"
@@ -41,7 +50,7 @@ WATTPULSE_EVENT_LOG="${WATTPULSE_EVENT_LOG:-/tmp/wattpulse_events.log}"
 WATTPULSE_PLUGIN_LOG="${WATTPULSE_PLUGIN_LOG:-/tmp/wattpulse_plugins.log}"
 WATTPULSE_TAIL_LINES="${WATTPULSE_TAIL_LINES:-8}"
 WATTPULSE_FLOOR_HYSTERESIS="${WATTPULSE_FLOOR_HYSTERESIS:-2}"
-WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$HOME/.local/state/wattpulse/history.csv}"
+WATTPULSE_HISTORY="${WATTPULSE_HISTORY:-$WP_STATE_DIR/history.csv}"
 WATTPULSE_ALERT_COOLDOWN="${WATTPULSE_ALERT_COOLDOWN:-900}"
 # How many workers the load test uses. 0 means leave a core free where the machine
 # has more than one, because a test that occupies every core competes with whatever
@@ -55,7 +64,7 @@ WATTPULSE_RIPPLE_MIN_SAMPLES="${WATTPULSE_RIPPLE_MIN_SAMPLES:-4}"
 # across separate runs. Empty means off. Written only when --track-charge asks for
 # it, or when history is being written, because persisting anything unasked into a
 # user's home directory is not a diagnostic's job.
-WATTPULSE_CHARGE_STATE="${WATTPULSE_CHARGE_STATE:-$HOME/.local/state/wattpulse/charge.state}"
+WATTPULSE_CHARGE_STATE="${WATTPULSE_CHARGE_STATE:-$WP_STATE_DIR/charge.state}"
 # How old that remembered reading may be. A rate measured across an unplug, or
 # across a night, is not a charge rate, so an old reading is ignored rather than
 # averaged into one.

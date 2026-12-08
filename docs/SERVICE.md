@@ -16,31 +16,6 @@ This page covers the three shipped ways to run it without a terminal open. The s
 The two continuous units are alternatives. Enabling both is possible but pointless: they read the same
 hardware and write the same metric file, so they would race each other.
 
-## Known problem: the units need HOME
-
-In 4.11.0 the script uses `$HOME` to work out default file paths and stops with `HOME: unbound variable`
-when it is unset. systemd only sets `HOME` for units that have `User=`, and the shipped units have none, so
-they fail as soon as they start. A drop-in fixes it without editing the unit files. Create one for each unit
-you enable, here for `wattpulse.service`:
-
-```bash
-sudo systemctl edit wattpulse.service
-```
-
-```ini
-[Service]
-Environment=HOME=/var/lib/wattpulse
-Environment=WATTPULSE_HISTORY=/var/lib/wattpulse/history.csv
-Environment=WATTPULSE_CHARGE_STATE=/var/lib/wattpulse/charge.state
-Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
-StateDirectory=wattpulse
-```
-
-The other lines matter too. `ProtectHome=read-only` stops a history file under a home directory from being
-written, `wattpulse-check.service` and `wattpulse-metrics.service` do not name a config file themselves, and
-`StateDirectory=` creates `/var/lib/wattpulse` so the sandbox can mount it. Where a unit writes the
-Prometheus file, `/var/lib/node_exporter/textfile_collector` must already exist.
-
 ## Install
 
 ```bash
@@ -107,7 +82,7 @@ rather than in the unit, so an upgrade can replace the unit file cleanly.
 | Path | Written by | Notes |
 | :--- | :--- | :--- |
 | `/var/lib/wattpulse/samples.jsonl` | `wattpulse.service` | Grows without bound. Add a logrotate rule, or remove `--jsonl`. |
-| `/var/lib/wattpulse/history.csv` | `--history`, with the drop-in above | One row per day per tag, so it stays small. The default without it is under `$HOME/.local/state`. |
+| `/var/lib/wattpulse/history.csv` | `--history` | One row per day per tag, so it stays small. A service has no `HOME`, so this is the default; run by hand it is under `$HOME/.local/state`. |
 | `/var/lib/node_exporter/textfile_collector/wattpulse.prom` | `--metrics` | Replaced atomically on every sample. `node_exporter` keeps serving a stale file, so alert on its mtime. |
 | `/etc/wattpulse.conf` | you | Credentials. Mode 0600. |
 
@@ -195,9 +170,11 @@ default for a non-root user is `sudo`, and a service has no terminal to answer i
 
 ## Configuration
 
-`wattpulse.service` names `/etc/wattpulse.conf` through `WATTPULSE_CONFIG`; add the same line to the other
-two with the drop-in above. Keep credentials there with mode 0600, never in a unit file, which is world
-readable.
+The units name `/etc/wattpulse.conf` through `WATTPULSE_CONFIG`. Keep credentials there with mode 0600,
+never in a unit file, which is world readable.
+
+The units that write the Prometheus file need `/var/lib/node_exporter/textfile_collector` to exist before
+they start.
 
 ```bash
 sudo install -m 0600 -o root -g root wattpulse.conf.example /etc/wattpulse.conf
@@ -253,7 +230,6 @@ ExecStart=/usr/local/bin/wattpulse --quiet -t 0 -i 5 \
   --metrics /var/lib/node_exporter/textfile_collector/wattpulse.prom \
   --no-history --no-journal
 Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
-Environment=HOME=/var/lib/wattpulse
 Restart=on-failure
 RestartSec=30
 NoNewPrivileges=true
@@ -284,7 +260,6 @@ Keep the points the shipped unit makes:
 | Unit exits 3 immediately | `--once` by hand. The machine may publish no voltage, or the config path is wrong. |
 | No metrics in Prometheus | Is `node_exporter` running with the same textfile directory? Is the `.prom` file being updated? |
 | Journal shows `sudo` errors | The unit runs as a non-root `User=`. Give it journal access and set `WATTPULSE_JOURNAL_SUDO=`. |
-| `HOME: unbound variable` | Add the [drop-in](#known-problem-the-units-need-home). |
 | Sink never fires | `--list-plugins` shows readiness. Then `--test-sink NAME` and read `WATTPULSE_PLUGIN_LOG`. |
 | Disk filling up | `/var/lib/wattpulse/samples.jsonl`. Add rotation or drop `--jsonl`. |
 | Unit shows failed after `systemctl stop` during a fault | The verdict is the exit code. Add `SuccessExitStatus=0 1 2` if a stop should look clean. |

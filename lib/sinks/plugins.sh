@@ -16,7 +16,9 @@
 # ---------------------------------------------------------------------------
 plugin_dirs() {
     [[ -n $WATTPULSE_PLUGIN_DIR ]] && printf '%s\n' "$WATTPULSE_PLUGIN_DIR"
-    printf '%s\n' "$LIB_ROOT/plugins" "$HOME/.config/wattpulse/plugins"
+    printf '%s\n' "$LIB_ROOT/plugins"
+    [[ -n ${HOME:-} ]] && printf '%s\n' "$HOME/.config/wattpulse/plugins"
+    return 0
 }
 
 resolve_plugin() {

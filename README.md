@@ -5,7 +5,7 @@ __        __    _   _   ____        _
   \ V  V / (_| | |_| |_|  __/| |_| | \__ \  __/
    \_/\_/ \__,_|\__|\__|_|    \__,_|_|___/\___|
 _____/\______/\/\_____/\_______/\/\/\___________/\_____
-  trust your budget power supply   v4.11.0
+  trust your budget power supply   v4.11.1
 ```
 
 WattPulse is a power diagnostic for Linux laptops, single board computers, desktops and UPS-backed
@@ -17,7 +17,7 @@ You can run it interactively in a terminal, as a one-shot check from cron, or co
 background under systemd. It is pure bash, needs no `bc`, and can report to InfluxDB, Prometheus, Home
 Assistant, MQTT, ntfy, Slack, Discord and more.
 
-Current version: **v4.11.0**. Release notes are in [docs/HISTORY.md](docs/HISTORY.md) and
+Current version: **v4.11.1**. Release notes are in [docs/HISTORY.md](docs/HISTORY.md) and
 [CHANGELOG.md](CHANGELOG.md).
 
 **Start here:** [Quick start](#quick-start) | [What the verdict means](#what-the-verdict-means) |
@@ -392,14 +392,10 @@ four unit files, grouped into three ways to run it, and they answer different qu
 | `wattpulse-metrics.service` | Continuous, sample every 15 s | Metrics only, for the node_exporter textfile collector. No history, no journal, no JSONL |
 | `wattpulse-check.service` + `.timer` | One shot, weekly at 04:23 | The under-load diagnosis that a quiet background sampler cannot make |
 
-> **Known problem in 4.11.0:** the shipped units do not start as written, because systemd sets no `HOME`
-> for them and the script needs one. Apply the
-> [drop-in in docs/SERVICE.md](docs/SERVICE.md#known-problem-the-units-need-home) after installing.
-
 ### Install and enable
 
 ```bash
-sudo make install          # program, libraries, man page, documentation
+sudo make install          # program, libraries, man page, completion, documentation
 sudo make install-units    # copies the units and reloads systemd
 sudo systemctl enable --now wattpulse.service
 sudo systemctl enable --now wattpulse-check.timer
@@ -459,9 +455,9 @@ cd WattPulse
 ./wattpulse.sh --doctor
 ```
 
-`make install` puts the tool, its libraries, the sinks, the man page and the documentation under `PREFIX`
-(default `/usr/local`). `make install-units` adds the systemd units. `make help` lists every target.
-Shell completion is not installed; to use it, source `packaging/completions/wattpulse.bash`.
+`make install` puts the tool, its libraries, the sinks, the man page, the bash completion and the
+documentation under `PREFIX` (default `/usr/local`). `make install-units` adds the systemd units.
+`make help` lists every target.
 
 ## Usage
 
@@ -515,7 +511,7 @@ The live dashboard on a healthy machine, redrawn every interval:
 
 ```
 ==========================================================================
-             _/\/\_/\_ WattPulse v4.11.0  DIAGNOSTIC DASHBOARD
+             _/\/\_/\_ WattPulse v4.11.1  DIAGNOSTIC DASHBOARD
   STATUS:  [TIMED RUN 0s remaining]  elapsed 0:00:03  samples 4  every 1s
 ==========================================================================
 SUPPLY:        BAT0 (sysfs)

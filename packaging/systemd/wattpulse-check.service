@@ -12,6 +12,9 @@ After=multi-user.target
 [Service]
 Type=oneshot
 # Long enough to see a warm rail settle and the load to bite.
+Environment=WATTPULSE_CONFIG=/etc/wattpulse.conf
+# Creates /var/lib/wattpulse, where a service with no HOME keeps its history.
+StateDirectory=wattpulse
 ExecStart=/usr/local/bin/wattpulse -s --stress-secs 90 -t 120 --plugins healthchecks ntfy --history
 # A fault is a failed unit, which is what makes the timer visible in the journal
 # and to any monitoring that watches systemd.

@@ -15,6 +15,7 @@ LIBDIR := $(DESTDIR)$(PREFIX)/share/wattpulse
 DOCDIR := $(DESTDIR)$(PREFIX)/share/doc/wattpulse
 MANDIR := $(DESTDIR)$(PREFIX)/share/man/man1
 UNITDIR := $(DESTDIR)/etc/systemd/system
+COMPDIR := $(DESTDIR)$(PREFIX)/share/bash-completion/completions
 SYSCONFDIR := $(DESTDIR)/etc
 
 # The library is split by concern and the directories name the concern, so the
@@ -95,13 +96,15 @@ install:
 	install -m 0644 docs/*.md $(DOCDIR)/
 	install -m 0644 packaging/grafana/*.json $(DOCDIR)/
 	install -m 0644 packaging/wattpulse.1 $(MANDIR)/wattpulse.1
+	install -d $(COMPDIR)
+	install -m 0644 packaging/completions/wattpulse.bash $(COMPDIR)/wattpulse
 	install -d $(DOCDIR)/node_exporter
 	install -m 0644 packaging/node_exporter/*.yml $(DOCDIR)/node_exporter/
 	install -m 0644 packaging/node_exporter/*.service $(UNITDIR)/
 	@if [ -z "$(DESTDIR)" ]; then \
 		echo "installed. The tool is at $(BINDIR)/wattpulse"; \
 		echo "The units were not installed. For those: make install-units"; \
-		echo "Configuration: copy $(SYSCONFDIR)/wattpulse.conf.example to $(SYSCONFDIR)/wattpulse.conf and chmod 600"; \
+		echo "Configuration: copy $(DOCDIR)/wattpulse.conf.example to $(SYSCONFDIR)/wattpulse.conf and chmod 600"; \
 	fi
 
 install-units:
@@ -122,6 +125,7 @@ install-config:
 	@echo "  $(LIBDIR)/plugins/*.sh"
 	@echo "  $(DOCDIR)/README.md, CHANGELOG.md, *.md, grafana/*.json"
 	@echo "  $(MANDIR)/wattpulse.1"
+	@echo "  $(COMPDIR)/wattpulse"
 	@echo "  $(UNITDIR)/wattpulse*.service, wattpulse-check.timer, node_exporter-wattpulse.service"
 	@echo "  $(DOCDIR)/node_exporter/*.yml  (prometheus scrape config and alert rules)"
 	@echo
@@ -129,7 +133,7 @@ install-config:
 	@echo "  $(SYSCONFDIR)/wattpulse.conf  (create it yourself; it holds credentials)"
 
 uninstall:
-	rm -f $(BINDIR)/wattpulse $(MANDIR)/wattpulse.1
+	rm -f $(BINDIR)/wattpulse $(MANDIR)/wattpulse.1 $(COMPDIR)/wattpulse
 	rm -rf $(LIBDIR)
 	rm -f $(UNITDIR)/wattpulse.service $(UNITDIR)/wattpulse-check.service \
 		$(UNITDIR)/wattpulse-check.timer $(UNITDIR)/wattpulse-metrics.service
